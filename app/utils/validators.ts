@@ -9,7 +9,7 @@ export function validateUsername(v: string): string {
 // Unicode letters (plus combining marks), so names in any alphabet work
 export function validateName(v: string): string {
   if (!v) return ''
-  return /^[\p{L}\p{M}]+$/u.test(v) ? '' : 'Use letters only'
+  return /^\p{L}[\p{L}\p{M} '’-]*$/u.test(v) ? '' : 'Use letters only'
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
@@ -24,11 +24,11 @@ export function validateEmail(v: string): string {
 export function validatePhone(v: string): string {
   const value = v.trim()
   if (!value) return ''
-  if (!value.startsWith('+')) return 'Include the country code, e.g. +44 7911 123456'
+  if (!value.startsWith('+')) return 'Include the country code, e.g. +243 123 456 789'
   return parsePhoneNumberFromString(value)?.isValid() ? '' : 'Enter a valid phone number'
 }
 
-// "+44 7911 123456" -> "+447911123456"
+// "+243 123 456 789" -> "+243123456789"
 export function normalizePhone(v: string): string | undefined {
   return parsePhoneNumberFromString(v.trim())?.number
 }

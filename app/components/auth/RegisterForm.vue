@@ -112,7 +112,7 @@ function onSubmit() {
         label="Phone"
         autocomplete="tel"
         inputmode="tel"
-        placeholder="+44 7911 123456"
+        placeholder="+243 123 456 789"
         :error="shown('phone')"
       />
       <p class="px-2 text-xs text-brand-200/60 lg:text-brand-700/60">
