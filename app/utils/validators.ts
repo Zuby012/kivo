@@ -9,7 +9,7 @@ export function validateUsername(v: string): string {
 // Unicode letters (plus combining marks), so names in any alphabet work
 export function validateName(v: string): string {
   if (!v) return ''
-  return /^\p{L}[\p{L}\p{M} '’-]*$/u.test(v) ? '' : 'Use letters only'
+  return /^\p{L}[\p{L}\p{M} '’-]*$/u.test(v) ? '' : 'Use letters, -, \' only'
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
