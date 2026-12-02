@@ -2,6 +2,8 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js'
 
 export function validateUsername(v: string): string {
   if (!v.trim()) return 'Username is required'
+  if (v.trim().length > 30) return 'Username can not be more than 30 characters'
+  if (v.trim().length < 3) return 'Username can not be less than 3 characters'
   if (!/^[A-Za-z0-9_]+$/.test(v)) return 'Only letters, numbers and underscores are allowed'
   return ''
 }
@@ -9,6 +11,7 @@ export function validateUsername(v: string): string {
 // Unicode letters (plus combining marks), so names in any alphabet work
 export function validateName(v: string): string {
   if (!v) return ''
+  if (v.trim().length > 50) return 'Name can not be more than 50 characters'
   return /^\p{L}[\p{L}\p{M} '’-]*$/u.test(v) ? '' : 'Use letters, -, \' only'
 }
 
@@ -34,7 +37,7 @@ export function normalizePhone(v: string): string | undefined {
 }
 
 export const passwordRules = [
-  { key: 'length', label: 'At least 8 characters', test: (v: string) => v.length >= 8 },
+  { key: 'length', label: 'At least 8 characters and at most 128 characters', test: (v: string) => v.length >= 8 && v.length <= 128 },
   { key: 'upper', label: 'One uppercase letter', test: (v: string) => /\p{Lu}/u.test(v) },
   { key: 'lower', label: 'One lowercase letter', test: (v: string) => /\p{Ll}/u.test(v) },
   { key: 'number', label: 'One number', test: (v: string) => /\d/.test(v) },
