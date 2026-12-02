@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-900: #062C30;
+  --color-brand-700: #0B6B6E;
+  --color-brand-500: #0FA3A8;
+  --color-brand-400: #2ED4C7;
+  --color-brand-200: #82ECE4;
+  --color-brand-50:  #D9FAF6;
+
+  --shadow-card: 0 1px 2px rgb(6 44 48 / 0.08), 0 8px 24px rgb(6 44 48 / 0.12);
+  --shadow-raised: 0 2px 4px rgb(6 44 48 / 0.12), 0 12px 32px rgb(6 44 48 / 0.18);
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-brand-50 text-brand-900 antialiased; }
+}
+
+/* ---------- general ---------- */
+@utility card {
+  @apply rounded-2xl bg-white p-5 shadow-card sm:p-8;
+}
+
+@utility input {
+  @apply w-full rounded-xl border border-brand-200 bg-white px-4 py-3
+         shadow-inner outline-none transition
+         focus:border-brand-500 focus:ring-4 focus:ring-brand-400/30;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center rounded-xl px-5 py-3
+         font-semibold shadow-card transition active:scale-95
+         focus:outline-none focus:ring-4;
+}
+
+@utility btn-primary {
+  @apply btn bg-brand-700 text-white hover:bg-brand-500 focus:ring-brand-400/40;
+}
+
+@utility btn-secondary {
+  @apply btn bg-brand-200 text-brand-900 hover:bg-brand-400 focus:ring-brand-400/40;
+}
+
+/* destructive: always red with white bold text */
+@utility btn-danger {
+  @apply btn bg-red-600 font-bold text-white hover:bg-red-700 focus:ring-red-400/40;
+}
+
+/* ---------- login page (dark on mobile, light card on desktop) ---------- */
+@utility oauth {
+  @apply relative flex w-full items-center justify-center gap-2 rounded-full
+         bg-brand-50 px-5 py-3.5 font-semibold text-brand-900 shadow-raised
+         transition active:scale-95
+         lg:shadow-card lg:ring-1 lg:ring-brand-200 lg:hover:bg-brand-200/40;
+}
+
+@utility pill-glass {
+  @apply relative w-full rounded-full bg-brand-700/40 px-5 py-3.5 font-semibold
+         text-brand-50 ring-1 ring-brand-200/20 backdrop-blur transition active:scale-95;
+}
+
+@utility pill-primary {
+  @apply w-full rounded-full bg-brand-400 px-5 py-3.5 font-semibold text-brand-900
+         shadow-raised transition active:scale-95
+         lg:bg-brand-700 lg:text-white lg:hover:bg-brand-500;
+}
+
+@utility field {
+  @apply w-full rounded-full bg-white/10 px-5 py-3.5 text-brand-50 outline-none
+         ring-1 ring-brand-200/20 backdrop-blur placeholder:text-brand-200/50
+         focus:ring-2 focus:ring-brand-400
+         lg:bg-brand-50 lg:text-brand-900 lg:ring-brand-200 lg:backdrop-blur-none
+         lg:placeholder:text-brand-700/50 lg:focus:ring-brand-500;
+}
+
+@utility badge {
+  @apply absolute -top-2 right-4 rounded-full bg-brand-900 px-2 py-0.5 text-[10px]
+         font-medium text-brand-200 ring-1 ring-brand-200/30;
+}
