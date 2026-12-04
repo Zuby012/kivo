@@ -10,25 +10,25 @@ const error = ref('')
 const loading = ref(false)
 
 async function submit(payload: RegisterPayload) {
+  console.log('[register] submitting', { ...payload, password: '***' })
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch('/api/auth/register', {
+    const registered = await $fetch<AuthResponse | undefined>('/api/auth/register', {
       method: 'POST',
       body: payload,
     })
 
-    if (res?.access_token) {
-      setSession(res)
-      remember('password')
-      await navigateTo(isVerified.value ? '/' : '/verify')
-    } else {
-      await $fetch<AuthResponse>('/api/auth/login', {
-        method: 'POST',
-        body: { identifier: payload.username, password: payload.password },
-      })
-    }
-  } catch (e: any) {
+    const session = registered?.accessToken
+      ? registered
+      : await $fetch<AuthResponse>('/api/auth/login', {
+          method: 'POST',
+          body: { identifier: payload.username, password: payload.password },
+        })
+
+    setSession(session)
+    await navigateTo(isVerified.value ? '/' : '/verify')
+  } catch (e) {
     error.value = apiErrorMessage(e)
   } finally {
     loading.value = false
