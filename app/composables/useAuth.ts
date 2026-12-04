@@ -23,6 +23,10 @@ export interface User {
   image: string | null
   created_at: string
   updated_at: string
+  deleted_at: string | null
+  banned_at: string | null
+  banned_until: string | null
+  ban_reason: string | null
 }
 
 export interface AuthResponse {
@@ -60,6 +64,13 @@ export const useAuth = () => {
     }
   }
 
+  function is_banned(): boolean {
+    if (!user.value) return false
+    const now = new Date()
+    const banned_until = user.value.banned_until ? new Date(user.value.banned_until) : null
+    return !!user.value.banned_at && (!banned_until || banned_until > now)
+  }
+
   function setSession(res: AuthResponse) {
     access_token.value = res.access_token
     user.value = res.user
@@ -84,5 +95,5 @@ export const useAuth = () => {
     try { await $fetch(LOGOUT_URL, { method: 'POST' }) } finally { clear() }
   }
 
-  return { user, access_token, isVerified, tokenValid, setSession, refresh, logout }
+  return { user, access_token, isVerified, tokenValid, is_banned, setSession, refresh, logout }
 }
