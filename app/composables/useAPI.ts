@@ -1,5 +1,5 @@
 export const useApi = () => {
-  const { accessToken, tokenValid, refresh } = useAuth()
+  const { access_token, tokenValid, refresh } = useAuth()
 
   return async <T>(url: string, opts: Record<string, any> = {}): Promise<T> => {
     if (!tokenValid()) await refresh()
@@ -7,7 +7,7 @@ export const useApi = () => {
     const call = () =>
       $fetch<T>(url, {
         ...opts,
-        headers: { ...opts.headers, Authorization: `Bearer ${accessToken.value}` },
+        headers: { ...opts.headers, Authorization: `Bearer ${access_token.value}` },
       })
 
     try {

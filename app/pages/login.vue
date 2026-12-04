@@ -15,7 +15,7 @@ async function submit(userData: { identifier: string; password: string, client: 
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch<AuthResponse>('/auth/login', { method: 'POST', credentials: 'include', body: userData })
+    const res = await $fetch<AuthResponse>('/api/auth/login', { method: 'POST', credentials: 'include', body: userData })
     setSession(res)
     remember('password')
     await navigateTo(isVerified.value ? (route.query.redirect as string) || '/' : '/verify')

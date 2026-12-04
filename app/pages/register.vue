@@ -13,7 +13,7 @@ async function submit(payload: RegisterPayload) {
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch('/auth/register', {
+    const res = await $fetch('/api/auth/register', {
       method: 'POST',
       body: payload,
     })
@@ -23,7 +23,7 @@ async function submit(payload: RegisterPayload) {
       remember('password')
       await navigateTo(isVerified.value ? '/' : '/verify')
     } else {
-      await $fetch<AuthResponse>('/auth/login', {
+      await $fetch<AuthResponse>('/api/auth/login', {
         method: 'POST',
         body: { identifier: payload.username, password: payload.password },
       })

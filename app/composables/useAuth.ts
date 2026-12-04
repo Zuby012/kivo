@@ -36,8 +36,8 @@ export interface AuthResponse {
   user: User
 }
 
-const REFRESH_URL = '/auth/refresh'
-const LOGOUT_URL = '/auth/logout'
+const REFRESH_URL = '/api/auth/refresh'
+const LOGOUT_URL = '/api/auth/logout'
 
 // Client-side only. One shared request, so parallel callers don't rotate the cookie twice.
 let refreshing: Promise<boolean> | null = null
