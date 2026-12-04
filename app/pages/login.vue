@@ -11,18 +11,20 @@ const showEmail = ref(false) // mobile only
 const error = ref('')
 const loading = ref(false)
 
-async function submit(credentials: { identifier: string; password: string }) {
+async function submit(userData: { identifier: string; password: string, client: 'web' }) {
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch<AuthResponse>('/api/login', { method: 'POST', body: credentials })
+    const res = await $fetch<AuthResponse>('/auth/login', { method: 'POST', credentials: 'include', body: userData })
     setSession(res)
     remember('password')
     await navigateTo(isVerified.value ? (route.query.redirect as string) || '/' : '/verify')
   } catch (e: any) {
     const status = e?.response?.status ?? e?.statusCode
-    error.value = e?.data?.error
-      ?? (status === 401 ? 'invalid credentials' : 'Something went wrong. Please try again.')
+    error.value = apiErrorMessage(
+      e,
+      status === 401 ? 'invalid credentials' : 'Something went wrong. Please try again.',
+    )
   } finally {
     loading.value = false
   }

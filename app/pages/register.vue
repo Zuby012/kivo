@@ -13,19 +13,23 @@ async function submit(payload: RegisterPayload) {
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch<AuthResponse | undefined>('/api/register', {
+    const res = await $fetch('/auth/register', {
       method: 'POST',
       body: payload,
     })
 
-    if (res?.accessToken) {
+    if (res?.access_token) {
       setSession(res)
+      remember('password')
       await navigateTo(isVerified.value ? '/' : '/verify')
     } else {
-      await navigateTo('/login')
+      await $fetch<AuthResponse>('/auth/login', {
+        method: 'POST',
+        body: { identifier: payload.username, password: payload.password },
+      })
     }
   } catch (e: any) {
-    error.value = e?.data?.error ?? 'Something went wrong. Please try again.'
+    error.value = apiErrorMessage(e)
   } finally {
     loading.value = false
   }

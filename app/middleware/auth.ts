@@ -1,16 +1,16 @@
 export default defineNuxtRouteMiddleware(async (to) => {
-  // The access token lives in browser memory, so the check runs client-side
+  // The access token lives in browser memory, so this runs client-side only
   if (import.meta.server) return
 
-  const { user, tokenValid, refresh, isVerified } = useAuth()
+  const { refresh, isVerified, tokenValid } = useAuth()
 
-  // Authenticated + JWT still valid? If not, try the refresh cookie once.
-  if (!user.value || !tokenValid()) {
-    const ok = await refresh()
-    if (!ok) return navigateTo({ path: '/login', query: { redirect: to.fullPath } })
+  // No access token (first visit, reload, new tab): ask Axum via the refresh cookie.
+  // 401 means no cookie, or an expired or invalid one, so go to login.
+  if (!tokenValid() && !(await refresh())) {
+    return navigateTo({ path: '/login', query: { redirect: to.fullPath } })
   }
 
-  // Authorized: at least one of email or phone verified
+  // At least one of email or phone must be verified
   if (!isVerified.value && !to.meta.allowUnverified) {
     return navigateTo('/verify')
   }

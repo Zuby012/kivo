@@ -12,56 +12,68 @@ export interface RegisterPayload {
 export interface User {
   id: number
   username: string
+  nickname: string | null
+  first_name: string | null
+  last_name: string | null
+  date_of_birth: string | null
   email: string | null
   phone: string | null
-  emailVerified: boolean
-  phoneVerified: boolean
+  email_verified: boolean
+  phone_verified: boolean
+  image: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface AuthResponse {
-  accessToken: string
+  access_token: string
+  token_type: string
+  expires_in: number
   user: User
 }
 
-// Client-side only. Never call refresh() during SSR.
+const REFRESH_URL = '/auth/refresh'
+const LOGOUT_URL = '/auth/logout'
+
+// Client-side only. One shared request, so parallel callers don't rotate the cookie twice.
 let refreshing: Promise<boolean> | null = null
 
 export const useAuth = () => {
   const user = useState<User | null>('user', () => null)
-  const accessToken = useState<string | null>('accessToken', () => null)
+  const access_token = useState<string | null>('access_token', () => null)
 
   const isVerified = computed(
-    () => !!user.value && (user.value.emailVerified || user.value.phoneVerified),
+    () => !!user.value && (user.value.email_verified || user.value.phone_verified),
   )
 
-  // Reads `exp` for UX only. Axum is what actually verifies the signature.
-  function tokenValid(skewSeconds = 30) {
-  if (!accessToken.value) return false
-  try {
-    const payload = accessToken.value.split('.')[1]
-    if (!payload) return false
-    const b64 = payload.replace(/-/g, '+').replace(/_/g, '/')
-    const { exp } = JSON.parse(atob(b64)) as { exp?: number }
-    return typeof exp === 'number' && exp * 1000 > Date.now() + skewSeconds * 1000
-  } catch {
-    return false
+  // Reads the token's exp claim only. Axum verifies the signature, not the browser.
+  function tokenValid(skewSeconds = 30): boolean {
+    const token = access_token.value
+    if (!token) return false
+    try {
+      const payload = token.split('.')[1]
+      if (!payload) return false
+      const { exp } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number }
+      return typeof exp === 'number' && exp * 1000 > Date.now() + skewSeconds * 1000
+    } catch {
+      return false
+    }
   }
-}
 
   function setSession(res: AuthResponse) {
-    accessToken.value = res.accessToken
+    access_token.value = res.access_token
     user.value = res.user
   }
 
   function clear() {
-    accessToken.value = null
+    access_token.value = null
     user.value = null
   }
 
-  // Shared promise so simultaneous calls don't each rotate the cookie
+  // 200 -> session set, true. Any error (401: no cookie, expired, invalid) -> false.
   function refresh(): Promise<boolean> {
     if (refreshing) return refreshing
-    refreshing = $fetch<AuthResponse>('/api/auth/refresh', { method: 'POST' })
+    refreshing = $fetch<AuthResponse>(REFRESH_URL, { method: 'POST' })
       .then((res) => { setSession(res); return true })
       .catch(() => { clear(); return false })
       .finally(() => { refreshing = null })
@@ -69,8 +81,8 @@ export const useAuth = () => {
   }
 
   async function logout() {
-    try { await $fetch('/api/auth/logout', { method: 'POST' }) } finally { clear() }
+    try { await $fetch(LOGOUT_URL, { method: 'POST' }) } finally { clear() }
   }
 
-  return { user, accessToken, isVerified, tokenValid, setSession, refresh, logout }
+  return { user, access_token, isVerified, tokenValid, setSession, refresh, logout }
 }
