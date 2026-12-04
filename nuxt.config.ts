@@ -6,6 +6,7 @@ export default defineNuxtConfig({
   ssr: true,
   routeRules: {
     '/api/**': { proxy: `${process.env.API_BASE ?? 'http://localhost:8080'}/api/**` },
+    '/auth/**': { proxy: `${process.env.API_BASE ?? 'http://localhost:8080'}/api/auth/**` },
   },
   app: {
     head: {
