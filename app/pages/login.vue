@@ -11,11 +11,11 @@ const showEmail = ref(false) // mobile only
 const error = ref('')
 const loading = ref(false)
 
-async function submit(userData: { identifier: string; password: string, client: 'web' }) {
+async function submit(userData: { identifier: string; password: string }) {
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch<AuthResponse>('/api/auth/login', { method: 'POST', credentials: 'include', body: userData })
+    const res = await $fetch<AuthResponse>('/api/auth/login', { method: 'POST', credentials: 'include', body: { ...userData, client: 'web' }, })
     setSession(res)
     remember('password')
     await navigateTo(isVerified.value ? (route.query.redirect as string) || '/' : '/verify')

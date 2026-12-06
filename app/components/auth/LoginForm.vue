@@ -11,7 +11,7 @@ const password = ref('')
 </script>
 
 <template>
-  <form class="space-y-3" @submit.prevent="emit('submit', { identifier, password })">
+  <form class="space-y-3" @submit.prevent="emit('submit', { identifier, password, client })">
     <input
       v-model="identifier"
       type="text"

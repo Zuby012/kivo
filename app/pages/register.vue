@@ -10,7 +10,6 @@ const error = ref('')
 const loading = ref(false)
 
 async function submit(payload: RegisterPayload) {
-  console.log('[register] submitting', { ...payload, password: '***' })
   error.value = ''
   loading.value = true
   try {
