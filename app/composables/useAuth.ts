@@ -36,7 +36,7 @@ export interface AuthResponse {
   user: User
 }
 
-const REFRESH_URL = '/api/auth/refresh'
+const REFRESH_URL = '/api/auth/access-token'
 const LOGOUT_URL = '/api/auth/logout'
 
 // Client-side only. One shared request, so parallel callers don't rotate the cookie twice.
@@ -85,15 +85,24 @@ export const useAuth = () => {
   function refresh(): Promise<boolean> {
     if (refreshing) return refreshing
     refreshing = $fetch<AuthResponse>(REFRESH_URL, { method: 'POST' })
-      .then((res) => { setSession(res); return true })
+      .then((res) => {
+        if (!res?.access_token || !res?.user) throw new Error('Invalid refresh response')
+        setSession(res)
+        return true
+      })
       .catch(() => { clear(); return false })
       .finally(() => { refreshing = null })
     return refreshing
+  }
+
+  async function ensureSession(): Promise<boolean> {
+    if(tokenValid()) return true
+    return refresh()
   }
 
   async function logout() {
     try { await $fetch(LOGOUT_URL, { method: 'POST' }) } finally { clear() }
   }
 
-  return { user, access_token, isVerified, tokenValid, is_banned, setSession, refresh, logout }
+  return { user, access_token, isVerified, tokenValid, is_banned, setSession, ensureSession, refresh, logout }
 }

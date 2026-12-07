@@ -1,8 +1,11 @@
 export const useApi = () => {
-  const { access_token, tokenValid, refresh } = useAuth()
+  const { access_token, ensureSession, refresh } = useAuth()
 
   return async <T>(url: string, opts: Record<string, any> = {}): Promise<T> => {
-    if (!tokenValid()) await refresh()
+    if (!(await ensureSession())) {
+      await navigateTo('/login')
+      throw new Error('Not signed in')
+    }
 
     const call = () =>
       $fetch<T>(url, {
