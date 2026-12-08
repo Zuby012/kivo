@@ -4,9 +4,12 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
   ssr: true,
-  routeRules: {
-    '/api/**': { proxy: `${process.env.API_BASE ?? 'http://localhost:8080'}/api/**` },
+
+  runtimeConfig: {
+    apiBase: process.env.API_BASE || 'http://localhost:8080',
+    proxySecret: process.env.PROXY_SECRET || 'your-secret-key',
   },
+  
   app: {
     head: {
       title: 'Kivo',
