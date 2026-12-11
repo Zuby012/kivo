@@ -26,7 +26,9 @@ async function submit(payload: RegisterPayload) {
         })
 
     setSession(session)
-    await navigateTo(isVerified.value ? '/' : '/verify')
+    await navigateTo('/')
+    //uncomment the below line to enforce verification when smtp and domain issues are sorted
+    //await navigateTo(isVerified.value ? '/' : '/verify')
   } catch (e) {
     error.value = apiErrorMessage(e)
   } finally {
