@@ -16,7 +16,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
 
   // At least one of email or phone must be verified
-  if (!isVerified.value && !to.meta.allowUnverified) {
+  //=========uncomment to enforce verification when smtp and domain issues are sorted=========
+  /*if (!isVerified.value && !to.meta.allowUnverified) {
     return navigateTo('/verify')
-  }
+  }*/
 })
