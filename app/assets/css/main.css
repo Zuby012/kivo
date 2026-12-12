@@ -19,7 +19,7 @@
 
 /* ---------- general ---------- */
 @utility card {
-  @apply rounded-2xl bg-white p-5 shadow-card sm:p-8;
+  @apply rounded-2xl bg-white p-5 text-brand-900 shadow-card sm:p-8;
 }
 
 @utility input {
@@ -53,6 +53,10 @@
          bg-brand-50 px-5 py-3.5 font-semibold text-brand-900 shadow-raised
          transition active:scale-95
          lg:shadow-card lg:ring-1 lg:ring-brand-200 lg:hover:bg-brand-200/40;
+}
+
+@utility panel {
+  @apply rounded-3xl bg-brand-900/60 shadow-card ring-1 ring-brand-200/10 backdrop-blur-sm;
 }
 
 @utility pill-glass {

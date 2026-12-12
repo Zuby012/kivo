@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ middleware: 'auth', allowUnverified: true })
+definePageMeta({ middleware: 'auth', allowUnverified: true, layout: 'plain' })
 
 interface OtpSentResponse {
   message: string

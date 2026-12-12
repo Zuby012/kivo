@@ -14,10 +14,10 @@ watch(
 
 <template>
   <ClientOnly>
-    <SkeletonApp v-if="!ready" />
+    <slot v-if="!ready" name="skeleton" />
     <slot v-else-if="user" />
 
     <!-- rendered on the server and before the app mounts -->
-    <template #fallback><SkeletonApp /></template>
+    <template #fallback><slot name="skeleton" /></template>
   </ClientOnly>
 </template>

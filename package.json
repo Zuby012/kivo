@@ -10,6 +10,8 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
+    "@iconify-json/lucide": "^1.2.165",
+    "@nuxt/icon": "^2.6.5",
     "@tailwindcss/vite": "^4.3.5",
     "libphonenumber-js": "^1.13.17",
     "nuxt": "^4.7.0",
@@ -21,7 +23,9 @@
     "tailwindcss@4.3.5": true,
     "@tailwindcss/vite@4.3.5": true,
     "@types/node@26.6.11": true,
-    "libphonenumber-js@1.13.17": true
+    "libphonenumber-js@1.13.17": true,
+    "@nuxt/icon@2.6.5": true,
+    "@iconify-json/lucide@1.2.165": true
   },
   "devDependencies": {
     "@types/node": "^26.6.11"

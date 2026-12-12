@@ -1,5 +1,6 @@
 <script setup lang="ts">
 useHead({ title: 'Terms of service · Kivo' })
+definePageMeta({ layout: 'plain' })
 </script>
 
 <template>

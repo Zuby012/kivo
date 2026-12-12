@@ -1,15 +1,22 @@
 <template>
-  <div class="min-h-dvh">
-    <header class="sticky top-0 z-10 bg-brand-900 shadow-raised">
-      <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-        <NuxtLink to="/" class="flex items-center gap-2">
-          <AppLogo class="h-7 w-7 text-brand-200" />
-          <span class="text-lg font-bold text-brand-200">Kivo</span>
-        </NuxtLink>
-      </div>
-    </header>
-    <main class="mx-auto max-w-5xl p-4 sm:p-6 lg:p-8">
-      <slot />
-    </main>
+  <div class="relative isolate min-h-dvh bg-brand-900 text-brand-50 lg:flex">
+    <!-- teal glow behind everything -->
+    <div
+      class="pointer-events-none fixed inset-0 -z-10 bg-linear-to-br from-brand-900 via-brand-900 to-brand-700/50"
+    />
+
+    <AppSidebar />
+
+    <div class="flex min-w-0 flex-1 flex-col">
+      <AppTopbar />
+      <main
+        class="mx-auto w-full max-w-6xl flex-1 px-4 pt-[max(1rem,env(safe-area-inset-top))]
+               pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-8 lg:pt-2"
+      >
+        <slot />
+      </main>
+    </div>
+
+    <AppBottomNav />
   </div>
 </template>

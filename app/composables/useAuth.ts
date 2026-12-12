@@ -20,6 +20,8 @@ export interface User {
   phone: string | null
   email_verified: boolean
   phone_verified: boolean
+  bio?: string | null
+  about?: string | null
   image: string | null
   created_at: string
   updated_at: string

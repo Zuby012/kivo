@@ -5,6 +5,7 @@ export default defineNuxtConfig({
   devtools: { enabled: true },
   ssr: true,
 
+  modules: ['@nuxt/icon'],
   runtimeConfig: {
     apiBase: process.env.API_BASE || 'http://localhost:8080',
     proxySecret: process.env.PROXY_SECRET || 'your-secret-key',

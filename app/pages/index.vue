@@ -24,6 +24,8 @@ async function onLogout() {
 
 <template>
   <AuthGate :loading="loading">
+    <template #skeleton><SkeletonChats /></template>
+
     <div v-if="error" class="card mx-auto max-w-md space-y-4">
       <h1 class="text-xl font-bold text-brand-700">Couldn't load your data</h1>
       <p>Check your connection and try again.</p>
