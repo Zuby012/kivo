@@ -13,7 +13,7 @@ export interface Chat {
 export interface Message {
   id: string
   chat_id: string
-  sender_id: number
+  sender_id: string
   body: string
   image_url?: string | null
   status: 'sending' | 'sent' | 'failed' | 'received'
@@ -29,7 +29,7 @@ export interface IncomingMessage {
   chat: string // direct: the sender's user id, group: the group id
   chat_name: string // direct: the sender's name, group: the group name
   chat_image: string | null
-  sender_id: number
+  sender_id: string
   body: string
   image_url?: string | null
   created_at: string
