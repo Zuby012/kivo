@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import type { Chat, Message } from '~/types/chat'
+
+const props = defineProps<{
+  chat?: Chat | null
+  messages: Message[]
+  loading?: boolean
+  error?: boolean
+  meId?: number
+  canSend?: boolean
+}>()
+
+const emit = defineEmits<{
+  back: []
+  retry: []
+  send: [text: string]
+  'retry-message': [message: Message]
+}>()
+
+const scroller = ref<HTMLElement>()
+
+// Keep the newest message in view
+watch(
+  () => [props.chat?.id, props.messages.length, props.loading],
+  () => nextTick(() => scroller.value?.scrollTo({ top: scroller.value.scrollHeight })),
+  { flush: 'post' },
+)
+
+const iconBtn =
+  'grid h-10 w-10 place-items-center rounded-full bg-brand-700/40 text-brand-400 transition hover:bg-brand-700/60 lg:h-11 lg:w-11'
+</script>
+
+<template>
+  <section class="panel flex min-w-0 flex-1 flex-col overflow-hidden">
+    <template v-if="chat">
+      <header
+        class="flex items-center gap-3 border-b border-brand-200/10 px-4 py-3
+               pt-[max(0.75rem,env(safe-area-inset-top))] lg:px-6 lg:py-4"
+      >
+        <button
+          type="button"
+          aria-label="Back to chats"
+          class="grid h-10 w-10 place-items-center rounded-full transition hover:bg-brand-700/30 lg:hidden"
+          @click="emit('back')"
+        >
+          <Icon name="lucide:chevron-left" class="h-6 w-6" />
+        </button>
+
+        <UiAvatar :src="chat.image" :name="chat.name" class="h-11 w-11 text-lg lg:h-12 lg:w-12" />
+
+        <div class="min-w-0 flex-1">
+          <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
+          <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
+            <span class="h-2 w-2 rounded-full bg-green-500" />
+            Online
+          </p>
+        </div>
+
+        <div class="flex gap-2 lg:gap-3">
+          <button type="button" aria-label="Voice call" :class="iconBtn"><Icon name="lucide:phone" class="h-5 w-5" /></button>
+          <button type="button" aria-label="Video call" :class="iconBtn"><Icon name="lucide:video" class="h-5 w-5" /></button>
+          <button type="button" aria-label="More options" :class="iconBtn"><Icon name="lucide:ellipsis-vertical" class="h-5 w-5" /></button>
+        </div>
+      </header>
+
+      <div ref="scroller" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:p-6">
+        <template v-if="loading">
+          <SkeletonBlock class="h-12 w-48 rounded-2xl" />
+          <SkeletonBlock class="h-12 w-64 self-end rounded-2xl" />
+          <SkeletonBlock class="h-12 w-40 rounded-2xl" />
+        </template>
+
+        <div v-else-if="error" role="alert" class="m-auto flex flex-col items-center gap-3 text-center">
+          <p class="font-semibold">Couldn't load this conversation</p>
+          <button type="button" class="btn-primary" @click="emit('retry')">Try again</button>
+        </div>
+
+        <p v-else-if="!messages.length" class="m-auto text-sm text-brand-200/70">
+          No messages yet. Say hello!
+        </p>
+
+        <template v-else>
+          <ChatMessage
+            v-for="m in messages"
+            :key="m.id"
+            :message="m"
+            :mine="m.sender_id === meId"
+            @retry="emit('retry-message', m)"
+          />
+        </template>
+      </div>
+
+      <ChatComposer :disabled="!canSend" @send="emit('send', $event)" />
+    </template>
+  </section>
+</template>

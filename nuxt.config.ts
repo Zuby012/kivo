@@ -1,4 +1,5 @@
 import tailwindcss from "@tailwindcss/vite";
+import sqlocal from 'sqlocal/vite'
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -9,6 +10,9 @@ export default defineNuxtConfig({
   runtimeConfig: {
     apiBase: process.env.API_BASE || 'http://localhost:8080',
     proxySecret: process.env.PROXY_SECRET || 'your-secret-key',
+    public: {
+      socketUrl: '', // Automatically overridden by NUXT_PUBLIC_SOCKET_URL in .env
+    },
   },
   
   app: {
@@ -27,6 +31,15 @@ export default defineNuxtConfig({
   vite: {
     plugins: [
       tailwindcss(),
+      sqlocal(),
     ],
+  },
+  routeRules: {
+    '/**': {
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      },
+    },
   },
 })

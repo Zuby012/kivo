@@ -1,0 +1,88 @@
+import { io, type Socket } from 'socket.io-client'
+import type { Chat, IncomingMessage, Message } from '~/types/chat'
+import { useChatStore } from './useChatStore';
+
+type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
+type Target = { kind: 'direct' | 'group'; remote_id: string }
+
+// One connection for the whole app (browser only)
+let socket: Socket | null = null
+
+export const useMessenger = () => {
+  const { access_token, ensureSession } = useAuth()
+  const store = useChatStore()
+  const config = useRuntimeConfig()
+  const connected = useState('socket-connected', () => false)
+
+  function start() {
+    if (socket) return
+    const url = import.meta.env.NUXT_PUBLIC_SOCKET_URL ?? 'http://localhost:8080';
+    if (!url) {
+      console.warn('[socket] NUXT_PUBLIC_SOCKET_URL is not set')
+      return
+    }
+
+    socket = io(url, {
+      transports: ['websocket'],
+      // Runs on every connection attempt, so a refreshed token is always used
+      auth: (cb) => cb({ token: access_token.value }),
+    })
+
+    socket.on('connect', () => {
+      connected.value = true
+      void flushPending()
+    })
+    socket.on('disconnect', () => {
+      connected.value = false
+    })
+    socket.on('message:new', (m: IncomingMessage) => {
+      void store.receive(m)
+    })
+    socket.on('connect_error', async () => {
+      if (socket?.active) return // network trouble: socket.io keeps retrying by itself
+      // The server refused us, most likely an expired token: get a fresh one and reconnect
+      if (await ensureSession()) socket?.connect()
+      else stop()
+    })
+  }
+
+  function stop() {
+    socket?.disconnect()
+    socket = null
+    connected.value = false
+  }
+
+  // Sends one message. If we're offline it stays "sending" and goes out on reconnect.
+  function deliver(target: Target, message: { id: string; body: string }) {
+    if (!socket?.connected) return
+    socket.timeout(10_000).emit(
+      'message:send',
+      // E2EE: encrypt `body` here, before it leaves the browser
+      { id: message.id, kind: target.kind, to: target.remote_id, body: message.body },
+      (err: Error | null, res?: SendAck) => {
+        if (err || !res?.ok) void store.setStatus(message.id, 'failed')
+        else void store.setStatus(message.id, 'sent', res.created_at)
+      },
+    )
+  }
+
+  async function flushPending() {
+    for (const m of await store.pendingOutgoing()) deliver(m, m)
+  }
+
+  async function send(chat: Chat, body: string) {
+    const text = body.trim()
+    if (!text) return
+    const message = await store.addOutgoing(chat.id, text) // saved on this device first
+    deliver(chat, message)
+  }
+
+  async function retry(message: Message) {
+    const chat = store.chats.value.find((c) => c.id === message.chat_id)
+    if (!chat) return
+    await store.setStatus(message.id, 'sending')
+    deliver(chat, message)
+  }
+
+  return { connected, start, stop, send, retry }
+}

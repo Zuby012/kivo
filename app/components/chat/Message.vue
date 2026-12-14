@@ -1,0 +1,48 @@
+<script setup lang="ts">
+import type { Message } from '~/types/chat'
+
+const props = defineProps<{ message: Message; mine?: boolean }>()
+defineEmits<{ retry: [] }>()
+
+const time = computed(() =>
+  new Date(props.message.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+)
+</script>
+
+<template>
+  <div class="flex" :class="mine ? 'justify-end' : 'justify-start'">
+    <div
+      class="max-w-[80%] rounded-2xl px-4 py-2.5 lg:max-w-[70%]"
+      :class="
+        mine
+          ? 'rounded-br-md bg-brand-700 text-white'
+          : 'rounded-bl-md bg-brand-900/70 text-brand-50 ring-1 ring-brand-200/10'
+      "
+    >
+      <img
+        v-if="message.image_url"
+        :src="message.image_url"
+        alt="Photo"
+        loading="lazy"
+        class="mb-2 max-h-64 w-full rounded-xl object-cover"
+      />
+      <p v-if="message.body" class="whitespace-pre-wrap break-words">{{ message.body }}</p>
+
+      <div
+        class="mt-1 flex items-center justify-end gap-2 text-[11px]"
+        :class="mine ? 'text-white/75' : 'text-brand-200/70'"
+      >
+        <span v-if="mine && message.status === 'sending'">Sending…</span>
+        <button
+          v-else-if="mine && message.status === 'failed'"
+          type="button"
+          class="font-semibold text-red-200 underline"
+          @click="$emit('retry')"
+        >
+          Not sent · Retry
+        </button>
+        {{ time }}
+      </div>
+    </div>
+  </div>
+</template>
