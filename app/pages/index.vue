@@ -42,13 +42,36 @@ function selectChat(chat: Chat) {
   mobileOpen.value = true
 }
 
+const route = useRoute()
+const router = useRouter()
+
+// /search navigates here with ?chat=<id> after creating a direct chat.
+// Select that chat once it appears in the list.
+const wantedChatId = computed(() => {
+  const v = route.query.chat
+  return typeof v === 'string' ? v : null
+})
+
+watch(
+  [wantedChatId, chats],
+  ([id, list]) => {
+    if (!id) return
+    if (!list.some((c) => c.id === id)) return
+    activeId.value = id
+    mobileOpen.value = true
+    // drop ?chat so a reload doesn't re-open the chat
+    const rest = { ...route.query }
+    delete rest.chat
+    router.replace({ query: rest })
+  },
+  { immediate: true },
+)
+
 // The chat that is actually on screen (loads its messages and marks it read)
 const visibleChatId = computed(() =>
   isDesktop.value || mobileOpen.value ? (activeChat.value?.id ?? null) : null,
 )
 watch(visibleChatId, (id) => store.openChat(id), { immediate: true })
-
-const list = ref<{ focusSearch: () => void } | null>(null)
 
 async function onSend(text: string) {
   if (!activeChat.value) return
@@ -60,7 +83,7 @@ async function onSend(text: string) {
 }
 
 function startNewChat() {
-  navigateTo('/chats/new') // page still to be built; it can call store.createDirectChat(...)
+  navigateTo('/search')
 }
 </script>
 
@@ -76,14 +99,13 @@ function startNewChat() {
           <h1 class="text-2xl font-bold tracking-tight">Kivo</h1>
         </div>
         <div class="flex gap-3">
-          <button
-            type="button"
-            aria-label="Search chats"
+          <NuxtLink
+            to="/search"
+            aria-label="Search users"
             class="grid h-11 w-11 place-items-center rounded-full transition hover:bg-brand-700/30"
-            @click="list?.focusSearch()"
           >
             <Icon name="lucide:search" class="h-5 w-5" />
-          </button>
+          </NuxtLink>
           <button
             type="button"
             aria-label="Start a new chat"
@@ -98,7 +120,6 @@ function startNewChat() {
       <div class="flex min-h-0 flex-1 gap-4">
         <section class="flex min-w-0 flex-1 flex-col lg:panel lg:w-80 lg:flex-none lg:overflow-hidden lg:pt-5 xl:w-96">
           <ChatList
-            ref="list"
             :chats="chats"
             :state="listState"
             :active-id="isDesktop ? activeChat?.id : null"

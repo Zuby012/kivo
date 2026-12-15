@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import type { User } from '~/composables/useAuth'
+interface HeaderUser {
+  username: string
+  nickname?: string | null
+  first_name?: string | null
+  last_name?: string | null
+  image?: string | null
+  bio?: string | null
+}
 
 const props = defineProps<{
-  user: User
+  user: HeaderUser
   verified?: boolean
   posts?: number
   followers?: number
@@ -17,6 +24,8 @@ const stats = computed(() => [
   { label: 'Following', value: fmt(props.following) },
 ])
 </script>
+
+<!-- template unchanged -->
 
 <template>
   <section class="panel overflow-hidden">
