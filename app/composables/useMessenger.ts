@@ -15,8 +15,9 @@ export const useMessenger = () => {
   const connected = useState('socket-connected', () => false)
 
   function start() {
+    console.log('[socket] runtimeConfig.public.socketUrl =', JSON.stringify(config.public.socketUrl))
     if (socket) return
-    const url = import.meta.env.NUXT_PUBLIC_SOCKET_URL ?? 'http://localhost:8080';
+    const url = config.public.socketUrl as string ?? 'http://localhost:8080';
     if (!url) {
       console.warn('[socket] NUXT_PUBLIC_SOCKET_URL is not set')
       return
