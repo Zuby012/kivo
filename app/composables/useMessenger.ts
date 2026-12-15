@@ -9,7 +9,7 @@ type Target = { kind: 'direct' | 'group'; remote_id: string }
 let socket: Socket | null = null
 
 export const useMessenger = () => {
-  const { access_token, ensureSession } = useAuth()
+  const { access_token, ensureSession, tokenValid } = useAuth()
   const store = useChatStore()
   const config = useRuntimeConfig()
   const connected = useState('socket-connected', () => false)
@@ -38,11 +38,38 @@ export const useMessenger = () => {
     socket.on('message:new', (m: IncomingMessage) => {
       void store.receive(m)
     })
+
+    // Guard against storms: several connect_error events can fire while we're
+    // already mid-refresh.
+    let handlingConnectError = false
     socket.on('connect_error', async () => {
-      if (socket?.active) return // network trouble: socket.io keeps retrying by itself
-      // The server refused us, most likely an expired token: get a fresh one and reconnect
-      if (await ensureSession()) socket?.connect()
-      else stop()
+      if (handlingConnectError) return
+      handlingConnectError = true
+      try {
+        const s = socket
+        if (!s) return
+
+        if (!tokenValid()) {
+          // Stale token: stop socket.io's auto-retry loop so it doesn't keep
+          // hammering the server with an expired token. Refresh, then
+          // reconnect — the auth callback picks up the fresh token.
+          s.disconnect()
+          if (await ensureSession()) s.connect()
+          else stop()
+          return
+        }
+
+        // Fresh token but the server rejected the handshake (socket.io's
+        // `active` is false — that means "won't retry", i.e. a server-side
+        // rejection, not a network error). Refresh anyway and reconnect once.
+        if (!s.active) {
+          if (await ensureSession()) s.connect()
+          else stop()
+        }
+        // else: network trouble with a fresh token — socket.io keeps retrying.
+      } finally {
+        handlingConnectError = false
+      }
     })
   }
 

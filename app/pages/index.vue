@@ -50,8 +50,13 @@ watch(visibleChatId, (id) => store.openChat(id), { immediate: true })
 
 const list = ref<{ focusSearch: () => void } | null>(null)
 
-function onSend(text: string) {
-  if (activeChat.value) messenger.send(activeChat.value, text)
+async function onSend(text: string) {
+  if (!activeChat.value) return
+  try {
+    await messenger.send(activeChat.value, text)
+  } catch (e) {
+    console.error('[chats] could not send message', e)
+  }
 }
 
 function startNewChat() {

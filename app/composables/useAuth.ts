@@ -59,7 +59,9 @@ export const useAuth = () => {
     try {
       const payload = token.split('.')[1]
       if (!payload) return false
-      const { exp } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number }
+      const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+      const { exp } = JSON.parse(atob(padded)) as { exp?: number }
       return typeof exp === 'number' && exp * 1000 > Date.now() + skewSeconds * 1000
     } catch {
       return false

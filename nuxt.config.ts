@@ -11,7 +11,7 @@ export default defineNuxtConfig({
     apiBase: process.env.API_BASE || 'http://localhost:8080',
     proxySecret: process.env.PROXY_SECRET || 'your-secret-key',
     public: {
-      socketUrl: '', // Automatically overridden by NUXT_PUBLIC_SOCKET_URL in .env
+      socketUrl: process.env.NUXT_PUBLIC_SOCKET_URL,
     },
   },
   
