@@ -5,7 +5,7 @@ type Status = 'idle' | 'loading' | 'ready' | 'error'
 
 export const useChatStore = () => {
   const { user } = useAuth()
-
+  const api = useApi()
   const chats = useState<Chat[]>('chats', () => [])
   const status = useState<Status>('chats-status', () => 'idle')
   const openChatId = useState<string | null>('open-chat-id', () => null)
@@ -49,6 +49,20 @@ export const useChatStore = () => {
       ORDER BY created_at ASC
     `) as Message[]
     if (openChatId.value === id) messages.value = rows
+  }
+
+  async function getLastMessageSyncedAt(): Promise<string | null> {
+    const { sql } = await database()
+    const rows = await sql`SELECT value FROM meta WHERE key = 'lastMessageSyncedAt'`
+    return (rows[0]?.value as string) ?? null
+  }
+
+  async function setLastMessageSyncedAt(value: string) {
+    const { sql } = await database()
+    await sql`
+      INSERT INTO meta (key, value) VALUES ('lastMessageSyncedAt', ${value})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `
   }
 
   async function markRead(id: string) {
@@ -101,23 +115,37 @@ export const useChatStore = () => {
   }
 
   // Saves a message and updates the chat preview. Returns false if it was already stored.
-  async function saveMessage(chatId: string, m: Message, unreadIncrement: number) {
-    const { sql, batch } = await database()
-    const duplicate = await sql`SELECT id FROM messages WHERE id = ${m.id}`
-    if (duplicate.length) return false
+  async function saveMessage(
+    chatId: string,
+    m: Message,
+    unreadIncrement: number,
+    opts: { refresh?: boolean } = {},
+  ) {
+    const { sql } = await database()
 
-    await batch((tx) => [
-      tx`INSERT INTO messages (id, chat_id, sender_id, body, image_url, status, created_at)
-         VALUES (${m.id}, ${chatId}, ${m.sender_id}, ${m.body}, ${m.image_url ?? null}, ${m.status}, ${m.created_at})`,
-      tx`UPDATE chats
-         SET last_message = ${m.body || 'Photo'},
-             last_message_at = ${m.created_at},
-             unread_count = unread_count + ${unreadIncrement}
-         WHERE id = ${chatId}`,
-    ])
+    // INSERT OR IGNORE + RETURNING: rows.length > 0 means we actually inserted.
+    // This makes dedup atomic — no SELECT-then-INSERT race with socket deliveries.
+    const inserted = await sql`
+      INSERT OR IGNORE INTO messages (id, chat_id, sender_id, body, image_url, status, created_at)
+      VALUES (${m.id}, ${chatId}, ${m.sender_id}, ${m.body}, ${m.image_url ?? null}, ${m.status}, ${m.created_at})
+      RETURNING id
+    `
+    if (!inserted.length) return false // duplicate; do not touch the chat row
 
-    await refreshChats()
-    if (openChatId.value === chatId) await refreshMessages()
+    // Preview only moves forward: a sync delivering an older message must not
+    // overwrite a newer preview that a socket delivery already wrote.
+    await sql`
+      UPDATE chats
+      SET last_message = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at} THEN ${m.body || 'Photo'} ELSE last_message END,
+          last_message_at = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at} THEN ${m.created_at} ELSE last_message_at END,
+          unread_count = unread_count + ${unreadIncrement}
+      WHERE id = ${chatId}
+    `
+
+    if (opts.refresh !== false) {
+      await refreshChats()
+      if (openChatId.value === chatId) await refreshMessages()
+    }
     return true
   }
 
@@ -136,8 +164,10 @@ export const useChatStore = () => {
     return message
   }
 
-  async function receive(m: IncomingMessage) {
+  async function receive(m: IncomingMessage, opts: { refresh?: boolean } = {}) {
     const chatId = await findOrCreateChat(m.kind, m.chat, m.chat_name, m.chat_image)
+    const isMine = !!user.value && String(m.sender_id) === String(user.value.id)
+    const unreadDelta = isMine || openChatId.value === chatId ? 0 : 1
     await saveMessage(
       chatId,
       {
@@ -149,7 +179,8 @@ export const useChatStore = () => {
         status: 'received',
         created_at: m.created_at,
       },
-      openChatId.value === chatId ? 0 : 1, // no unread badge for the chat you're looking at
+      unreadDelta,
+      opts,
     )
   }
 
@@ -161,6 +192,69 @@ export const useChatStore = () => {
       await sql`UPDATE messages SET status = ${newStatus} WHERE id = ${id}`
     }
     await refreshMessages()
+  }
+
+  // In-flight sync, keyed by user id so concurrent callers (plugin + socket
+  // connect) share one request and a slow sync for user A doesn't block user B.
+  const syncInFlight = new Map<string, Promise<void>>()
+
+  function toIncomingArray(res: unknown): IncomingMessage[] {
+    if (Array.isArray(res)) return res as IncomingMessage[]
+    if (res && typeof res === 'object') {
+      const r = res as Record<string, unknown>
+      if (Array.isArray(r.Ok)) return r.Ok as IncomingMessage[]
+      if (Array.isArray(r.ok)) return r.ok as IncomingMessage[]
+    }
+    console.warn('[sync] unexpected /api/messages response:', res)
+    return []
+  }
+
+  async function doSyncMessages() {
+    if (!user.value) return
+    const since = await getLastMessageSyncedAt()
+    const res = await api<unknown>('/api/messages', {
+      query: since ? { since } : {},
+    })
+    const incoming = toIncomingArray(res)
+    if (!incoming.length) return
+
+    // Ascending by created_at so the "preview only moves forward" guard in
+    // saveMessage ends on the newest message for each chat.
+    const sorted = [...incoming].sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    )
+
+    for (const m of sorted) {
+      await receive(m, { refresh: false })
+    }
+
+    await refreshChats()
+    if (openChatId.value) await refreshMessages()
+
+    // Cursor = newest created_at from this batch, not now(). If the server's clock
+    // is ahead of the client's, using now() would set the cursor past messages
+    // the server hasn't sent us yet, and the next sync would skip them. Using the
+    // newest created_at we actually received means the next sync just resumes
+    // from what the server itself claims is current.
+    const last = sorted[sorted.length - 1]!.created_at
+    await setLastMessageSyncedAt(last)
+  }
+
+  function syncMessages(): Promise<void> {
+    if (!user.value) return Promise.resolve()
+    const key = String(user.value.id)
+    const existing = syncInFlight.get(key)
+    if (existing) return existing
+
+    const promise = doSyncMessages()
+      .catch((e) => {
+        console.error('[sync] /api/messages failed', e)
+      })
+      .finally(() => {
+        syncInFlight.delete(key)
+      })
+    syncInFlight.set(key, promise)
+    return promise
   }
 
   // Messages saved while offline that still need to be sent
@@ -185,5 +279,6 @@ export const useChatStore = () => {
   return {
     chats, status, messages, messagesStatus,
     load, openChat, createDirectChat, receive, addOutgoing, setStatus, pendingOutgoing, reset,
+    syncMessages,
   }
 }

@@ -32,6 +32,7 @@ export const useMessenger = () => {
     socket.on('connect', () => {
       connected.value = true
       void flushPending()
+      void store.syncMessages()
     })
     socket.on('disconnect', () => {
       connected.value = false

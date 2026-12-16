@@ -11,8 +11,12 @@ export default defineNuxtPlugin(() => {
     () => user.value?.id,
     (id) => {
       store.reset()
-      if (id) messenger.start()
-      else messenger.stop()
+      if (id) {
+        messenger.start()
+        void store.syncMessages()
+      } else {
+        messenger.stop()
+      }
     },
     { immediate: true },
   )

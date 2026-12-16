@@ -1,23 +1,24 @@
-import type { SQLocal } from 'sqlocal'
+import type { SQLocal } from "sqlocal";
 
-const databases = new Map<number, Promise<SQLocal>>()
+const databases = new Map<number, Promise<SQLocal>>();
 
 // One database file per user, so accounts on the same browser never share chats.
 export function getDb(userId: number): Promise<SQLocal> {
-  let db = databases.get(userId)
+  let db = databases.get(userId);
   if (!db) {
-    db = openDb(userId)
-    databases.set(userId, db)
-    db.catch(() => databases.delete(userId)) // let a later call try again
+    db = openDb(userId);
+    databases.set(userId, db);
+    db.catch(() => databases.delete(userId)); // let a later call try again
   }
-  return db
+  return db;
 }
 
 async function openDb(userId: number): Promise<SQLocal> {
-  if (!import.meta.client) throw new Error('The local database only exists in the browser')
+  if (!import.meta.client)
+    throw new Error("The local database only exists in the browser");
 
-  const { SQLocal: Client } = await import('sqlocal')
-  const db = new Client(`kivo-${userId}.sqlite3`)
+  const { SQLocal: Client } = await import("sqlocal");
+  const db = new Client(`kivo-${userId}.sqlite3`);
 
   await db.batch((sql) => [
     sql`CREATE TABLE IF NOT EXISTS chats (
@@ -42,7 +43,11 @@ async function openDb(userId: number): Promise<SQLocal> {
       created_at TEXT NOT NULL
     )`,
     sql`CREATE INDEX IF NOT EXISTS messages_chat_time ON messages (chat_id, created_at)`,
-  ])
+    sql`CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
+  ]);
 
-  return db
+  return db;
 }
