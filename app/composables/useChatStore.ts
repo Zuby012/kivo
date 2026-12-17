@@ -186,6 +186,14 @@ export const useChatStore = () => {
 
   async function setStatus(id: string, newStatus: Message['status'], createdAt?: string) {
     const { sql } = await database()
+    const progression: Record<string, number> = { sent: 1, delivered: 2, viewed: 3 }
+    const newRank = progression[newStatus] ?? 0
+    if (newRank > 0) {
+      const rows = (await sql`SELECT status FROM messages WHERE id = ${id}`) as { status: string }[]
+      const current = rows[0]?.status
+      const currentRank = progression[current ?? ''] ?? 0
+      if (newRank < currentRank) return // never regress
+    }
     if (createdAt) {
       await sql`UPDATE messages SET status = ${newStatus}, created_at = ${createdAt} WHERE id = ${id}`
     } else {
@@ -268,6 +276,47 @@ export const useChatStore = () => {
     `) as { id: string; body: string; kind: 'direct' | 'group'; remote_id: string }[]
   }
 
+  async function pendingDeliveredIds(): Promise<string[]> {
+    if (!user.value) return []
+    const { sql } = await database()
+    const rows = (await sql`
+      SELECT id FROM messages
+      WHERE sender_id != ${user.value.id}
+        AND status = 'received'
+    `) as { id: string }[]
+    return rows.map((r) => r.id)
+  }
+
+  async function markDelivered(ids: string[]) {
+    if (!ids.length) return
+    const { sql } = await database()
+    for (const id of ids) {
+      await sql`UPDATE messages SET status = 'delivered' WHERE id = ${id}`
+    }
+    if (openChatId.value) await refreshMessages()
+  }
+
+  async function pendingViewedIds(chatId: string): Promise<string[]> {
+    if (!user.value) return []
+    const { sql } = await database()
+    const rows = (await sql`
+      SELECT id FROM messages
+      WHERE chat_id = ${chatId}
+        AND sender_id != ${user.value.id}
+        AND status != 'viewed'
+    `) as { id: string }[]
+    return rows.map((r) => r.id)
+  }
+
+  async function markViewed(ids: string[]) {
+    if (!ids.length) return
+    const { sql } = await database()
+    for (const id of ids) {
+      await sql`UPDATE messages SET status = 'viewed' WHERE id = ${id}`
+    }
+    if (openChatId.value) await refreshMessages()
+  }
+
   function reset() {
     chats.value = []
     status.value = 'idle'
@@ -277,8 +326,9 @@ export const useChatStore = () => {
   }
 
   return {
-    chats, status, messages, messagesStatus,
-    load, openChat, createDirectChat, receive, addOutgoing, setStatus, pendingOutgoing, reset,
-    syncMessages,
-  }
+  chats, status, messages, messagesStatus,
+  load, openChat, createDirectChat, receive, addOutgoing, setStatus, pendingOutgoing, reset,
+  syncMessages,
+  pendingDeliveredIds, markDelivered, pendingViewedIds, markViewed,
+}
 }

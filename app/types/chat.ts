@@ -16,7 +16,7 @@ export interface Message {
   sender_id: number
   body: string
   image_url?: string | null
-  status: 'sending' | 'sent' | 'failed' | 'received'
+  status: 'sending' | 'sent' | 'delivered' | 'viewed' | 'failed' | 'received'
   created_at: string // ISO, UTC
 }
 

@@ -71,7 +71,14 @@ watch(
 const visibleChatId = computed(() =>
   isDesktop.value || mobileOpen.value ? (activeChat.value?.id ?? null) : null,
 )
-watch(visibleChatId, (id) => store.openChat(id), { immediate: true })
+watch(
+  visibleChatId,
+  async (id) => {
+    await store.openChat(id)
+    if (id) await messenger.notifyViewed(id)
+  },
+  { immediate: true },
+)
 
 async function onSend(text: string) {
   if (!activeChat.value) return

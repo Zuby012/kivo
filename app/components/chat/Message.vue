@@ -7,6 +7,23 @@ defineEmits<{ retry: [] }>()
 const time = computed(() =>
   new Date(props.message.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
 )
+
+const statusDotClass = computed(() => {
+  switch (props.message.status) {
+    case 'sent':      return 'bg-yellow-200'
+    case 'delivered': return 'bg-orange-400'
+    case 'viewed':    return 'bg-green-500'
+    default:          return ''
+  }
+})
+const statusLabel = computed(() => {
+  switch (props.message.status) {
+    case 'sent':      return 'Sent'
+    case 'delivered': return 'Delivered'
+    case 'viewed':    return 'Viewed'
+    default:          return ''
+  }
+})
 </script>
 
 <template>
@@ -41,6 +58,13 @@ const time = computed(() =>
         >
           Not sent · Retry
         </button>
+        <span
+          v-else-if="mine && statusDotClass"
+          :class="statusDotClass"
+          role="img"
+          :aria-label="statusLabel"
+          class="inline-block h-2 w-2 rounded-full"
+        />
         {{ time }}
       </div>
     </div>

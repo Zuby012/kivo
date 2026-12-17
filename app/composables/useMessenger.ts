@@ -9,7 +9,7 @@ type Target = { kind: 'direct' | 'group'; remote_id: string }
 let socket: Socket | null = null
 
 export const useMessenger = () => {
-  const { access_token, ensureSession, tokenValid } = useAuth()
+  const { user, access_token, ensureSession, tokenValid } = useAuth()
   const store = useChatStore()
   const config = useRuntimeConfig()
   const connected = useState('socket-connected', () => false)
@@ -32,13 +32,25 @@ export const useMessenger = () => {
     socket.on('connect', () => {
       connected.value = true
       void flushPending()
-      void store.syncMessages()
+      void (async () => {
+        await store.syncMessages()
+        await flushDelivered()
+      })()
     })
     socket.on('disconnect', () => {
       connected.value = false
     })
-    socket.on('message:new', (m: IncomingMessage) => {
-      void store.receive(m)
+    socket.on('message:new', async (m: IncomingMessage) => {
+      await store.receive(m)
+      if (String(m.sender_id) === String(user.value?.id)) return // our own echo
+      if (!socket?.connected) return
+      socket.emit('message:delivered', { ids: [m.id] })
+      await store.markDelivered([m.id])
+    })
+    socket.on('message:status', (payload: { id: string; status: 'delivered' | 'viewed' }) => {
+      if (payload?.status === 'delivered' || payload?.status === 'viewed') {
+        void store.setStatus(payload.id, payload.status)
+      }
     })
 
     // Guard against storms: several connect_error events can fire while we're
@@ -113,5 +125,21 @@ export const useMessenger = () => {
     deliver(chat, message)
   }
 
-  return { connected, start, stop, send, retry }
+  async function flushDelivered() {
+    if (!socket?.connected) return
+    const ids = await store.pendingDeliveredIds()
+    if (!ids.length) return
+    socket.emit('message:delivered', { ids })
+    await store.markDelivered(ids)
+  }
+
+  async function notifyViewed(chatId: string) {
+    if (!socket?.connected) return
+    const ids = await store.pendingViewedIds(chatId)
+    if (!ids.length) return
+    socket.emit('message:viewed', { ids })
+    await store.markViewed(ids)
+  }
+
+  return { connected, start, stop, send, retry, notifyViewed }
 }
