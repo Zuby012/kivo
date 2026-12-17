@@ -19,13 +19,18 @@ export const useChatStore = () => {
 
   // ---------- reading ----------
   async function refreshChats() {
-    const { sql } = await database()
-    chats.value = (await sql`
-      SELECT id, kind, remote_id, name, image, last_message, last_message_at, unread_count
-      FROM chats
-      ORDER BY COALESCE(last_message_at, created_at) DESC
-    `) as Chat[]
-  }
+  const { sql } = await database()
+  chats.value = (await sql`
+    SELECT c.id, c.kind, c.remote_id, c.name, c.image, c.last_message, c.last_message_at, c.unread_count,
+           m.sender_id AS last_message_sender_id,
+           m.status    AS last_message_status
+    FROM chats c
+    LEFT JOIN messages m ON m.id = (
+      SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC LIMIT 1
+    )
+    ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+  `) as Chat[]
+}
 
   async function load() {
     status.value = 'loading'
@@ -187,27 +192,30 @@ export const useChatStore = () => {
   }
 
   async function setStatus(
-    id: string,
-    newStatus: Message['status'],
-    createdAt?: string,
-    opts: { refresh?: boolean } = {},
-  ) {
-    const { sql } = await database()
-    const progression: Record<string, number> = { sent: 1, delivered: 2, viewed: 3 }
-    const newRank = progression[newStatus] ?? 0
-    if (newRank > 0) {
-      const rows = (await sql`SELECT status FROM messages WHERE id = ${id}`) as { status: string }[]
-      const current = rows[0]?.status
-      const currentRank = progression[current ?? ''] ?? 0
-      if (newRank < currentRank) return
-    }
-    if (createdAt) {
-      await sql`UPDATE messages SET status = ${newStatus}, created_at = ${createdAt} WHERE id = ${id}`
-    } else {
-      await sql`UPDATE messages SET status = ${newStatus} WHERE id = ${id}`
-    }
-    if (opts.refresh !== false) await refreshMessages()
+  id: string,
+  newStatus: Message['status'],
+  createdAt?: string,
+  opts: { refresh?: boolean } = {},
+) {
+  const { sql } = await database()
+  const progression: Record<string, number> = { sent: 1, delivered: 2, viewed: 3 }
+  const newRank = progression[newStatus] ?? 0
+  if (newRank > 0) {
+    const rows = (await sql`SELECT status FROM messages WHERE id = ${id}`) as { status: string }[]
+    const current = rows[0]?.status
+    const currentRank = progression[current ?? ''] ?? 0
+    if (newRank < currentRank) return
   }
+  if (createdAt) {
+    await sql`UPDATE messages SET status = ${newStatus}, created_at = ${createdAt} WHERE id = ${id}`
+  } else {
+    await sql`UPDATE messages SET status = ${newStatus} WHERE id = ${id}`
+  }
+  if (opts.refresh !== false) {
+    await refreshChats()
+    await refreshMessages()
+  }
+}
 
   // In-flight sync, keyed by user id so concurrent callers (plugin + socket
   // connect) share one request and a slow sync for user A doesn't block user B.

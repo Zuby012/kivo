@@ -2,7 +2,36 @@
 import type { Chat } from '~/types/chat'
 
 const props = defineProps<{ chat: Chat; active?: boolean }>()
+
+const { user } = useAuth()
 const time = computed(() => formatChatTime(props.chat.last_message_at))
+
+const isOwnLast = computed(
+  () =>
+    !!user.value &&
+    props.chat.last_message_sender_id != null &&
+    String(props.chat.last_message_sender_id) === String(user.value.id),
+)
+
+const statusDotClass = computed(() => {
+  if (!isOwnLast.value) return ''
+  switch (props.chat.last_message_status) {
+    case 'sent':      return 'bg-yellow-200'
+    case 'delivered': return 'bg-orange-400'
+    case 'viewed':    return 'bg-green-500'
+    default:          return ''
+  }
+})
+
+const statusLabel = computed(() => {
+  if (!isOwnLast.value) return ''
+  switch (props.chat.last_message_status) {
+    case 'sent':      return 'Sent'
+    case 'delivered': return 'Delivered'
+    case 'viewed':    return 'Viewed'
+    default:          return ''
+  }
+})
 </script>
 
 <template>
@@ -16,7 +45,22 @@ const time = computed(() => formatChatTime(props.chat.last_message_at))
 
     <div class="min-w-0 flex-1">
       <p class="truncate font-semibold">{{ chat.name }}</p>
-      <p class="truncate text-sm text-brand-200/70">{{ chat.last_message ?? 'No messages yet' }}</p>
+      <p class="flex items-center gap-1.5 text-sm text-brand-200/70">
+        <span
+          v-if="statusDotClass"
+          :class="statusDotClass"
+          role="img"
+          :aria-label="statusLabel"
+          class="inline-block h-2 w-2 shrink-0 rounded-full"
+        />
+        <span class="truncate">
+          <template v-if="chat.last_message">
+            <span v-if="isOwnLast"><span class="italic">You:</span> {{ chat.last_message }}</span>
+            <span v-else>{{ chat.last_message }}</span>
+          </template>
+          <span v-else>No messages yet</span>
+        </span>
+      </p>
     </div>
 
     <div class="flex shrink-0 flex-col items-end gap-1.5">

@@ -10,7 +10,7 @@ export interface RegisterPayload {
 }
 
 export interface User {
-  id: number
+  id: string
   username: string
   nickname: string | null
   first_name: string | null

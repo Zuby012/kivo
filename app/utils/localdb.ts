@@ -1,9 +1,9 @@
 import type { SQLocal } from "sqlocal";
 
-const databases = new Map<number, Promise<SQLocal>>();
+const databases = new Map<string, Promise<SQLocal>>();
 
 // One database file per user, so accounts on the same browser never share chats.
-export function getDb(userId: number): Promise<SQLocal> {
+export function getDb(userId: string): Promise<SQLocal> {
   let db = databases.get(userId);
   if (!db) {
     db = openDb(userId);
@@ -13,7 +13,7 @@ export function getDb(userId: number): Promise<SQLocal> {
   return db;
 }
 
-async function openDb(userId: number): Promise<SQLocal> {
+async function openDb(userId: string): Promise<SQLocal> {
   if (!import.meta.client)
     throw new Error("The local database only exists in the browser");
 
@@ -48,6 +48,32 @@ async function openDb(userId: number): Promise<SQLocal> {
       value TEXT NOT NULL
     )`,
   ]);
+  await migrateSenderIdToText(db)
 
   return db;
+}
+
+async function migrateSenderIdToText(db: SQLocal) {
+  const cols = (await db.sql`PRAGMA table_info(messages)`) as { name: string; type: string }[]
+  const senderId = cols.find((c) => c.name === 'sender_id')
+  // Fresh DBs already create it as TEXT → nothing to do.
+  if (!senderId || senderId.type.toUpperCase() === 'TEXT') return
+
+  await db.batch((sql) => [
+    sql`CREATE TABLE messages_new (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      image_url TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    sql`INSERT INTO messages_new (id, chat_id, sender_id, body, image_url, status, created_at)
+        SELECT id, chat_id, CAST(sender_id AS TEXT), body, image_url, status, created_at
+        FROM messages`,
+    sql`DROP TABLE messages`,
+    sql`ALTER TABLE messages_new RENAME TO messages`,
+    sql`CREATE INDEX IF NOT EXISTS messages_chat_time ON messages (chat_id, created_at)`,
+  ])
 }

@@ -1,6 +1,6 @@
 export interface Chat {
   id: string
-  remote_id: string // the other user's id (direct) or the group's id
+  remote_id: string
   name: string
   image: string | null
   kind: 'direct' | 'group'
@@ -8,12 +8,14 @@ export interface Chat {
   last_message_at: string | null
   unread_count: number
   online?: boolean
+  last_message_sender_id?: string | null
+  last_message_status?: Message['status'] | null
 }
 
 export interface Message {
   id: string
   chat_id: string
-  sender_id: number
+  sender_id: string
   body: string
   image_url?: string | null
   status: 'sending' | 'sent' | 'delivered' | 'viewed' | 'failed' | 'received'
@@ -29,7 +31,7 @@ export interface IncomingMessage {
   chat: string // direct: the sender's user id, group: the group id
   chat_name: string // direct: the sender's name, group: the group name
   chat_image: string | null
-  sender_id: number
+  sender_id: string
   body: string
   image_url?: string | null
   created_at: string
