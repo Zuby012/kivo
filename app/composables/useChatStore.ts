@@ -168,15 +168,17 @@ export const useChatStore = () => {
     const chatId = await findOrCreateChat(m.kind, m.chat, m.chat_name, m.chat_image)
     const isMine = !!user.value && String(m.sender_id) === String(user.value.id)
     const unreadDelta = isMine || openChatId.value === chatId ? 0 : 1
+
     await saveMessage(
       chatId,
       {
         id: m.id,
         chat_id: chatId,
         sender_id: m.sender_id,
+        //sender_name: m.sender_name ?? null,
         body: m.body,
         image_url: m.image_url ?? null,
-        status: 'received',
+        status: isMine ? 'sent' : 'received',
         created_at: m.created_at,
       },
       unreadDelta,
@@ -184,7 +186,12 @@ export const useChatStore = () => {
     )
   }
 
-  async function setStatus(id: string, newStatus: Message['status'], createdAt?: string) {
+  async function setStatus(
+    id: string,
+    newStatus: Message['status'],
+    createdAt?: string,
+    opts: { refresh?: boolean } = {},
+  ) {
     const { sql } = await database()
     const progression: Record<string, number> = { sent: 1, delivered: 2, viewed: 3 }
     const newRank = progression[newStatus] ?? 0
@@ -192,30 +199,48 @@ export const useChatStore = () => {
       const rows = (await sql`SELECT status FROM messages WHERE id = ${id}`) as { status: string }[]
       const current = rows[0]?.status
       const currentRank = progression[current ?? ''] ?? 0
-      if (newRank < currentRank) return // never regress
+      if (newRank < currentRank) return
     }
     if (createdAt) {
       await sql`UPDATE messages SET status = ${newStatus}, created_at = ${createdAt} WHERE id = ${id}`
     } else {
       await sql`UPDATE messages SET status = ${newStatus} WHERE id = ${id}`
     }
-    await refreshMessages()
+    if (opts.refresh !== false) await refreshMessages()
   }
 
   // In-flight sync, keyed by user id so concurrent callers (plugin + socket
   // connect) share one request and a slow sync for user A doesn't block user B.
-  const syncInFlight = new Map<string, Promise<void>>()
+  const syncInFlight = new Map<string, Promise<void>>()  
 
-  function toIncomingArray(res: unknown): IncomingMessage[] {
-    if (Array.isArray(res)) return res as IncomingMessage[]
+  interface SyncStatusUpdate {
+    id: string
+    status: Message['status']
+  }
+
+  function parseSyncResponse(res: unknown): {
+    messages: IncomingMessage[]
+    statusUpdates: SyncStatusUpdate[]
+  } {
+    // Backwards-compat: old deployments returned a bare array.
+    if (Array.isArray(res)) {
+      return { messages: res as IncomingMessage[], statusUpdates: [] }
+    }
     if (res && typeof res === 'object') {
       const r = res as Record<string, unknown>
-      if (Array.isArray(r.Ok)) return r.Ok as IncomingMessage[]
-      if (Array.isArray(r.ok)) return r.ok as IncomingMessage[]
+      const messages = Array.isArray(r.messages)
+        ? (r.messages as IncomingMessage[])
+        : []
+      const statusUpdates = Array.isArray(r.status_updates)
+        ? (r.status_updates as SyncStatusUpdate[])
+        : []
+      return { messages, statusUpdates }
     }
     console.warn('[sync] unexpected /api/messages response:', res)
-    return []
+    return { messages: [], statusUpdates: [] }
   }
+
+  const VALID_STATUS_UPDATES = new Set<Message['status']>(['sent', 'delivered', 'viewed'])
 
   async function doSyncMessages() {
     if (!user.value) return
@@ -223,29 +248,38 @@ export const useChatStore = () => {
     const res = await api<unknown>('/api/messages', {
       query: since ? { since } : {},
     })
-    const incoming = toIncomingArray(res)
-    if (!incoming.length) return
 
-    // Ascending by created_at so the "preview only moves forward" guard in
-    // saveMessage ends on the newest message for each chat.
+    const { messages: incoming, statusUpdates } = parseSyncResponse(res)
+    if (!incoming.length && !statusUpdates.length) return
+
+    // Ascending so the "preview only moves forward" guard ends on the newest.
     const sorted = [...incoming].sort(
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     )
 
+    // Messages first — status updates can only apply to rows that exist.
     for (const m of sorted) {
       await receive(m, { refresh: false })
     }
 
-    await refreshChats()
+    // Then advance statuses. Guard inside setStatus prevents regressions if a
+    // message is already viewed locally and the sync's status update is behind.
+    for (const su of statusUpdates) {
+      if (!VALID_STATUS_UPDATES.has(su.status)) continue
+      await setStatus(su.id, su.status, undefined, { refresh: false })
+    }
+
+    // One refresh at the end.
+    if (sorted.length) await refreshChats()
     if (openChatId.value) await refreshMessages()
 
-    // Cursor = newest created_at from this batch, not now(). If the server's clock
-    // is ahead of the client's, using now() would set the cursor past messages
-    // the server hasn't sent us yet, and the next sync would skip them. Using the
-    // newest created_at we actually received means the next sync just resumes
-    // from what the server itself claims is current.
-    const last = sorted[sorted.length - 1]!.created_at
-    await setLastMessageSyncedAt(last)
+    // Cursor = newest created_at we actually received. Status-only syncs don't
+    // advance it (no message time to anchor on). This avoids the clock-skew issue
+    // where client "now()" could be ahead of the server and skip messages.
+    if (sorted.length) {
+      const last = sorted[sorted.length - 1]!.created_at
+      await setLastMessageSyncedAt(last)
+    }
   }
 
   function syncMessages(): Promise<void> {
