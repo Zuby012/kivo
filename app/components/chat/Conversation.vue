@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Chat, Message } from '~/types/chat'
+import { formatDayLabel } from '~/utils/chat'
 
 const props = defineProps<{
   chat?: Chat | null
@@ -28,6 +29,23 @@ watch(
   () => nextTick(() => scroller.value?.scrollTo({ top: scroller.value.scrollHeight })),
   { flush: 'post' },
 )
+
+// Attach a day label to the first message of each day; null for the rest.
+const messagesWithDays = computed(() => {
+  const result: { message: Message; dayLabel: string | null }[] = []
+  let lastKey = ''
+  for (const m of props.messages) {
+    const d = new Date(m.created_at)
+    const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+    if (key !== lastKey) {
+      result.push({ message: m, dayLabel: formatDayLabel(m.created_at) })
+      lastKey = key
+    } else {
+      result.push({ message: m, dayLabel: null })
+    }
+  }
+  return result
+})
 
 const iconBtn =
   'grid h-10 w-10 place-items-center rounded-full bg-brand-700/40 text-brand-400 transition hover:bg-brand-700/60 lg:h-11 lg:w-11'
@@ -102,13 +120,19 @@ const iconBtn =
         </p>
 
         <template v-else>
-          <ChatMessage
-            v-for="m in messages"
-            :key="m.id"
-            :message="m"
-            :mine="m.sender_id === meId"
-            @retry="emit('retry-message', m)"
-          />
+          <template v-for="item in messagesWithDays" :key="item.message.id">
+            <p
+              v-if="item.dayLabel"
+              class="mx-auto text-[11px] font-medium tracking-wide text-brand-200/40"
+            >
+              {{ item.dayLabel }}
+            </p>
+            <ChatMessage
+              :message="item.message"
+              :mine="item.message.sender_id === meId"
+              @retry="emit('retry-message', item.message)"
+            />
+          </template>
         </template>
       </div>
 
