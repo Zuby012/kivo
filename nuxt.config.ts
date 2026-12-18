@@ -10,13 +10,11 @@ export default defineNuxtConfig({
   runtimeConfig: {
     apiBase: process.env.API_BASE || 'http://localhost:8080',
     proxySecret: process.env.PROXY_SECRET || 'your-secret-key',
-    socketUrl: process.env.NUXT_PUBLIC_SOCKET_URL,
-  },
-  nitro: {
-    experimental: {
-      websocket: true,
+    public: {
+      socketUrl: process.env.NUXT_PUBLIC_SOCKET_URL,
     },
   },
+  
   app: {
     head: {
       title: 'Kivo',
