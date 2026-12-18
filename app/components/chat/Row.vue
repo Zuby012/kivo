@@ -4,6 +4,9 @@ import type { Chat } from '~/types/chat'
 const props = defineProps<{ chat: Chat; active?: boolean }>()
 
 const { user } = useAuth()
+const typing = useTyping()
+
+const isTyping = computed(() => typing.isTyping(props.chat.id))
 const time = computed(() => formatChatTime(props.chat.last_message_at))
 
 const isOwnLast = computed(
@@ -54,8 +57,11 @@ const statusLabel = computed(() => {
           class="inline-block h-2 w-2 shrink-0 rounded-full"
         />
         <span class="truncate">
-          <template v-if="chat.last_message">
-            <span v-if="isOwnLast"><span class="italic">You:</span> {{ chat.last_message }}</span>
+          <template v-if="isTyping">
+            <ChatTypingIndicator class="text-brand-400" />
+          </template>
+          <template v-else-if="chat.last_message">
+            <span v-if="isOwnLast" class="italic">You: {{ chat.last_message }}</span>
             <span v-else>{{ chat.last_message }}</span>
           </template>
           <span v-else>No messages yet</span>

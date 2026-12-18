@@ -1,14 +1,64 @@
 <script setup lang="ts">
 defineProps<{ disabled?: boolean }>()
-const emit = defineEmits<{ send: [text: string] }>()
+const emit = defineEmits<{
+  send: [text: string]
+  'typing-start': []
+  'typing-stop': []
+}>()
 
 const text = ref('')
+
+const THROTTLE_MS = 2500
+const STOP_DELAY_MS = 4000
+
+let isTyping = false
+let lastSentAt = 0
+let stopTimer: ReturnType<typeof setTimeout> | undefined
+
+function emitStop() {
+  if (stopTimer) {
+    clearTimeout(stopTimer)
+    stopTimer = undefined
+  }
+  if (isTyping) {
+    isTyping = false
+    lastSentAt = 0
+    emit('typing-stop')
+  }
+}
+
+function onTextChange() {
+  const hasText = text.value.trim().length > 0
+
+  if (!hasText) {
+    emitStop()
+    return
+  }
+
+  // Leading-edge throttle: emit on the first keystroke, then at most one
+  // per THROTTLE_MS while the user keeps typing. The recipient's 5s expiry
+  // ensures the indicator stays lit between heartbeats.
+  const now = Date.now()
+  if (!isTyping || now - lastSentAt > THROTTLE_MS) {
+    isTyping = true
+    lastSentAt = now
+    emit('typing-start')
+  }
+
+  // Trailing debounce: send stop 4s after the last keystroke.
+  if (stopTimer) clearTimeout(stopTimer)
+  stopTimer = setTimeout(emitStop, STOP_DELAY_MS)
+}
+
+watch(text, onTextChange)
+
+onBeforeUnmount(emitStop)
 
 function submit() {
   const value = text.value.trim()
   if (!value) return
   emit('send', value)
-  text.value = ''
+  text.value = '' // triggers watch → emitStop
 }
 </script>
 

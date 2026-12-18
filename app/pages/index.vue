@@ -9,12 +9,21 @@ const store = useChatStore()
 const messenger = useMessenger()
 const isDesktop = useIsDesktop()
 const { chats, status, messages, messagesStatus } = store
+const typing = useTyping()
+
+const activeChatTyping = computed(() =>
+  activeChat.value ? typing.isTyping(activeChat.value.id) : false,
+)
 
 // Read the chats from the local database (browser only)
 onMounted(() => {
   watch(
     () => user.value?.id,
-    (id) => { if (id) store.load() },
+    (id) => {
+      store.reset()
+      useTyping().clearAll()
+      if (id) store.load()
+    },
     { immediate: true },
   )
 })
@@ -89,6 +98,13 @@ async function onSend(text: string) {
   }
 }
 
+function onTypingStart() {
+  if (activeChat.value) messenger.sendTyping(activeChat.value)
+}
+function onTypingStop() {
+  if (activeChat.value) messenger.stopTyping(activeChat.value)
+}
+
 function startNewChat() {
   navigateTo('/search')
 }
@@ -152,6 +168,9 @@ function startNewChat() {
           @retry="store.openChat(visibleChatId)"
           @send="onSend"
           @retry-message="messenger.retry($event)"
+          :typing="activeChatTyping"
+          @typing-start="onTypingStart"
+          @typing-stop="onTypingStop"
         />
       </div>
 

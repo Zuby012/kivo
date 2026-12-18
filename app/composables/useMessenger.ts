@@ -1,6 +1,7 @@
 import { io, type Socket } from 'socket.io-client'
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
 import { useChatStore } from './useChatStore';
+import { useTyping } from './useTyping';
 
 type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
 type Target = { kind: 'direct' | 'group'; remote_id: string }
@@ -42,6 +43,7 @@ export const useMessenger = () => {
     })
     socket.on('message:new', async (m: IncomingMessage) => {
       await store.receive(m)
+      useTyping().clearTyping(m.kind, m.chat, String(m.sender_id))
       if (String(m.sender_id) === String(user.value?.id)) return // our own echo
       if (!socket?.connected) return
       socket.emit('message:delivered', { ids: [m.id] })
@@ -51,6 +53,12 @@ export const useMessenger = () => {
       if (payload?.status === 'delivered' || payload?.status === 'viewed') {
         void store.setStatus(payload.id, payload.status)
       }
+    })
+
+    const typing = useTyping()
+    socket.on('typing', (payload: { kind: Chat['kind']; chat: string; from: string; state: 'start' | 'stop' }) => {
+      if (payload.state === 'start') typing.markTyping(payload.kind, payload.chat, payload.from)
+      else typing.clearTyping(payload.kind, payload.chat, payload.from)
     })
 
     // Guard against storms: several connect_error events can fire while we're
@@ -125,6 +133,16 @@ export const useMessenger = () => {
     deliver(chat, message)
   }
 
+  function sendTyping(chat: Chat) {
+    if (!socket?.connected) return
+    socket.emit('typing', { kind: chat.kind, to: chat.remote_id, state: 'start' })
+  }
+
+  function stopTyping(chat: Chat) {
+    if (!socket?.connected) return
+    socket.emit('typing', { kind: chat.kind, to: chat.remote_id, state: 'stop' })
+  }
+
   async function flushDelivered() {
     if (!socket?.connected) return
     const ids = await store.pendingDeliveredIds()
@@ -141,5 +159,5 @@ export const useMessenger = () => {
     await store.markViewed(ids)
   }
 
-  return { connected, start, stop, send, retry, notifyViewed }
+  return { connected, start, stop, send, retry, notifyViewed, sendTyping, stopTyping }
 }

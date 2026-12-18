@@ -8,6 +8,7 @@ const props = defineProps<{
   error?: boolean
   meId?: number
   canSend?: boolean
+  typing?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -15,6 +16,8 @@ const emit = defineEmits<{
   retry: []
   send: [text: string]
   'retry-message': [message: Message]
+  'typing-start': []
+  'typing-stop': []
 }>()
 
 const scroller = ref<HTMLElement>()
@@ -54,7 +57,10 @@ const iconBtn =
           <UiAvatar :src="chat.image" :name="chat.name" class="h-11 w-11 text-lg lg:h-12 lg:w-12" />
           <div class="min-w-0 flex-1">
             <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
-            <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
+            <p v-if="typing" class="flex items-center gap-1.5 text-sm text-brand-400">
+              <ChatTypingIndicator />
+            </p>
+            <p v-else-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
               <span class="h-2 w-2 rounded-full bg-green-500" />
               Online
             </p>
@@ -106,7 +112,12 @@ const iconBtn =
         </template>
       </div>
 
-      <ChatComposer :disabled="!canSend" @send="emit('send', $event)" />
+      <ChatComposer
+        :disabled="!canSend"
+        @send="emit('send', $event)"
+        @typing-start="emit('typing-start')"
+        @typing-stop="emit('typing-stop')"
+      />
     </template>
   </section>
 </template>
