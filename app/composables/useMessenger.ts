@@ -12,21 +12,15 @@ let socket: Socket | null = null
 export const useMessenger = () => {
   const { user, access_token, ensureSession, tokenValid } = useAuth()
   const store = useChatStore()
-  const config = useRuntimeConfig()
   const connected = useState('socket-connected', () => false)
 
   function start() {
-    console.log('[socket] runtimeConfig.public.socketUrl =', JSON.stringify(config.public.socketUrl))
-    if (socket) return
-    const url = config.public.socketUrl as string ?? 'http://localhost:8080';
-    if (!url) {
-      console.warn('[socket] NUXT_PUBLIC_SOCKET_URL is not set')
-      return
-    }
 
-    socket = io(url, {
+    if (socket) return
+
+    socket = io(window.location.origin, {
+      path: '/ws',           // matches server/routes/ws.ts
       transports: ['websocket'],
-      // Runs on every connection attempt, so a refreshed token is always used
       auth: (cb) => cb({ token: access_token.value }),
     })
 
