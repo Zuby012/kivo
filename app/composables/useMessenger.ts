@@ -36,18 +36,31 @@ export const useMessenger = () => {
       void (async () => {
         await store.syncMessages()
         await flushDelivered()
+        // After sync + delivered catch-up, if the user is sitting in a chat,
+        // anything synced into it (or still pending from a reconnect) should be
+        // marked viewed — otherwise they'd have to leave and re-enter for the
+        // sender's dot to go green.
+        const openId = store.getOpenChatId()
+        if (openId) await notifyViewed(openId)
       })()
     })
     socket.on('disconnect', () => {
       connected.value = false
     })
     socket.on('message:new', async (m: IncomingMessage) => {
-      await store.receive(m)
-      useTyping().clearTyping(m.kind, m.chat, String(m.sender_id))
-      if (String(m.sender_id) === String(user.value?.id)) return // our own echo
+      const { chatId, wasOpen } = await store.receive(m)
+      if (String(m.sender_id) === String(user.value?.id)) return
       if (!socket?.connected) return
-      socket.emit('message:delivered', { ids: [m.id] })
-      await store.markDelivered([m.id])
+
+      if (wasOpen) {
+        // Recipient is looking at this chat right now — skip delivered and go
+        // straight to viewed. notifyViewed finds the just-stored 'received' message
+        // (status != 'viewed') and emits message:viewed to the sender.
+        await notifyViewed(chatId)
+      } else {
+        socket.emit('message:delivered', { ids: [m.id] })
+        await store.markDelivered([m.id])
+      }
     })
     socket.on('message:status', (payload: { id: string; status: 'delivered' | 'viewed' }) => {
       if (payload?.status === 'delivered' || payload?.status === 'viewed') {
