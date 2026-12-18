@@ -46,14 +46,30 @@ const iconBtn =
           <Icon name="lucide:chevron-left" class="h-6 w-6" />
         </button>
 
-        <UiAvatar :src="chat.image" :name="chat.name" class="h-11 w-11 text-lg lg:h-12 lg:w-12" />
+        <NuxtLink
+          v-if="chat.kind === 'direct'"
+          :to="`/profile/${chat.remote_id}`"
+          class="-mx-2 flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1 transition hover:bg-brand-700/20"
+        >
+          <UiAvatar :src="chat.image" :name="chat.name" class="h-11 w-11 text-lg lg:h-12 lg:w-12" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
+            <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
+              <span class="h-2 w-2 rounded-full bg-green-500" />
+              Online
+            </p>
+          </div>
+        </NuxtLink>
 
-        <div class="min-w-0 flex-1">
-          <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
-          <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
-            <span class="h-2 w-2 rounded-full bg-green-500" />
-            Online
-          </p>
+        <div v-else class="-mx-2 flex min-w-0 flex-1 items-center gap-3 px-2 py-1">
+          <UiAvatar :src="chat.image" :name="chat.name" class="h-11 w-11 text-lg lg:h-12 lg:w-12" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
+            <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
+              <span class="h-2 w-2 rounded-full bg-green-500" />
+              Online
+            </p>
+          </div>
         </div>
 
         <div class="flex gap-2 lg:gap-3">

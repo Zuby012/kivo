@@ -3,7 +3,27 @@ definePageMeta({ middleware: 'auth' })
 useHead({ title: 'Profile · Kivo' })
 
 const { user, isVerified, logout } = useAuth()
+const api = useApi()
 const router = useRouter()
+
+const followersCount = ref<number | undefined>()
+const followingCount = ref<number | undefined>()
+const postsCount = ref<number | undefined>()
+
+onMounted(async () => {
+  if (!user.value) return
+  try {
+    const p = await api<{ followers_count?: number; following_count?: number; posts_count?: number }>(
+      `/api/user/${user.value.id}`,
+    )
+    followersCount.value = p.followers_count
+    followingCount.value = p.following_count
+    postsCount.value = p.posts_count
+  } catch (e) {
+    // non-fatal: header falls back to "—"
+    console.warn('[profile] could not fetch counts', e)
+  }
+})
 
 const joined = computed(() =>
   user.value
@@ -49,7 +69,13 @@ async function onLogout() {
 
       <div v-if="user" class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-6">
         <div class="space-y-4">
-          <ProfileHeader :user="user" :verified="isVerified" />
+          <ProfileHeader
+            :user="user"
+            :verified="isVerified"
+            :posts="postsCount"
+            :followers="followersCount"
+            :following="followingCount"
+          />
           <ProfileAbout :about="user.about" :joined="joined" class="hidden lg:block" />
         </div>
 

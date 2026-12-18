@@ -18,10 +18,12 @@ const props = defineProps<{
 
 const name = computed(() => displayName(props.user))
 const fmt = (n?: number) => (n === undefined ? '—' : n.toLocaleString())
-const stats = computed(() => [
+
+type Stat = { label: string; value: string; to?: string }
+const stats = computed<Stat[]>(() => [
   { label: 'Posts', value: fmt(props.posts) },
-  { label: 'Followers', value: fmt(props.followers) },
-  { label: 'Following', value: fmt(props.following) },
+  { label: 'Followers', value: fmt(props.followers), to: `/profile/${props.user.id}/followers` },
+  { label: 'Following', value: fmt(props.following), to: `/profile/${props.user.id}/following` },
 ])
 </script>
 
@@ -68,12 +70,22 @@ const stats = computed(() => [
 
     <dl
       class="mx-4 my-5 grid grid-cols-3 divide-x divide-brand-200/10 rounded-2xl bg-brand-900/40
-             py-4 ring-1 ring-brand-200/10 lg:mx-5"
+            py-4 ring-1 ring-brand-200/10 lg:mx-5"
     >
-      <div v-for="s in stats" :key="s.label" class="flex flex-col-reverse items-center">
-        <dt class="text-sm text-brand-200/70">{{ s.label }}</dt>
-        <dd class="text-xl font-bold">{{ s.value }}</dd>
-      </div>
+      <template v-for="s in stats" :key="s.label">
+        <NuxtLink
+          v-if="s.to"
+          :to="s.to"
+          class="flex flex-col-reverse items-center transition hover:opacity-80"
+        >
+          <dt class="text-sm text-brand-200/70">{{ s.label }}</dt>
+          <dd class="text-xl font-bold">{{ s.value }}</dd>
+        </NuxtLink>
+        <div v-else class="flex flex-col-reverse items-center">
+          <dt class="text-sm text-brand-200/70">{{ s.label }}</dt>
+          <dd class="text-xl font-bold">{{ s.value }}</dd>
+        </div>
+      </template>
     </dl>
   </section>
 </template>
