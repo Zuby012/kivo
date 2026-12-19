@@ -42,7 +42,10 @@ const stats = computed<Stat[]>(() => [
           class="h-32 w-32 text-5xl ring-4 ring-brand-900/70 lg:h-40 lg:w-40 lg:text-6xl"
         />
         <!-- presence dot on mobile, change-photo button on desktop -->
-        <span class="absolute bottom-2 right-2 h-5 w-5 rounded-full bg-green-500 ring-4 ring-brand-900 lg:hidden" />
+        <span
+          v-if="online"
+          class="absolute bottom-2 right-2 h-5 w-5 rounded-full bg-green-500 ring-4 ring-brand-900 lg:hidden"
+        />
         <NuxtLink
           to="/profile/edit"
           aria-label="Change photo"
