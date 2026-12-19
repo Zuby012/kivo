@@ -23,6 +23,13 @@ export default defineNuxtPlugin(() => {
         messenger.notifyOffline()
         messenger.stop()
       }
+      
+      if (import.meta.client) {
+        window.addEventListener('beforeunload', () => messenger.notifyOffline())
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') messenger.notifyOffline()
+        })
+      }
     },
     { immediate: true },
   )

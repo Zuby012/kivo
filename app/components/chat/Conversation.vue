@@ -21,6 +21,10 @@ const emit = defineEmits<{
   'typing-stop': []
 }>()
 
+const presence = usePresence()
+
+const isOnline = computed(() => presence.isOnline(props.chat?.remote_id))
+
 const scroller = ref<HTMLElement>()
 
 // Keep the newest message in view
@@ -90,6 +94,10 @@ const iconBtn =
           <div class="min-w-0 flex-1">
             <p class="truncate font-semibold lg:text-lg">{{ chat.name }}</p>
             <p v-if="chat.online" class="flex items-center gap-1.5 text-sm text-brand-200/80">
+              <span class="h-2 w-2 rounded-full bg-green-500" />
+              Online
+            </p>
+            <p v-else-if="isOnline" class="flex items-center gap-1.5 text-sm text-brand-200/80">
               <span class="h-2 w-2 rounded-full bg-green-500" />
               Online
             </p>

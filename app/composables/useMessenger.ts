@@ -2,6 +2,7 @@ import { io, type Socket } from 'socket.io-client'
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
 import { useChatStore } from './useChatStore';
 import { useTyping } from './useTyping';
+import { usePresence } from './usePresence';
 
 type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
 type Target = { kind: 'direct' | 'group'; remote_id: string }
@@ -42,17 +43,16 @@ export const useMessenger = () => {
 
     socket.on('connect', () => {
       connected.value = true
+      usePresence().clear()
       void flushPending()
       void (async () => {
         try {
           await store.syncMessages()
           await flushDelivered()
-          // After sync + delivered catch-up, if the user is sitting in a chat,
-          // anything synced into it (or still pending from a reconnect) should be
-          // marked viewed — otherwise they'd have to leave and re-enter for the
-          // sender's dot to go green.
           const openId = store.getOpenChatId()
           if (openId) await notifyViewed(openId)
+        } catch (e) {
+          console.error('[messenger] post-connect catch-up failed', e)
         } finally {
           subscribePresence()
         }
@@ -62,10 +62,7 @@ export const useMessenger = () => {
       connected.value = false
     })
     socket.on('presence:update', (payload: { user_id: string; online: boolean }) => {
-      const chat = store.chats.value.find(
-        (c) => c.kind === 'direct' && c.remote_id === payload.user_id,
-      )
-      if (chat) chat.online = payload.online
+      usePresence().set(payload.user_id, payload.online)
     })
     socket.on('message:new', async (m: IncomingMessage) => {
       const { chatId, wasOpen } = await store.receive(m)
@@ -105,20 +102,14 @@ export const useMessenger = () => {
         if (!s) return
 
         if (!tokenValid()) {
-          // Stale token: stop socket.io's auto-retry loop so it doesn't keep
-          // hammering the server with an expired token. Refresh, then
-          // reconnect — the auth callback picks up the fresh token.
           s.disconnect()
-          if (await ensureSession()) s.connect()
+          if ((await ensureSession()) && tokenValid()) s.connect()
           else stop()
           return
         }
 
-        // Fresh token but the server rejected the handshake (socket.io's
-        // `active` is false — that means "won't retry", i.e. a server-side
-        // rejection, not a network error). Refresh anyway and reconnect once.
         if (!s.active) {
-          if (await ensureSession()) s.connect()
+          if ((await ensureSession()) && tokenValid()) s.connect()
           else stop()
         }
         // else: network trouble with a fresh token — socket.io keeps retrying.
@@ -132,6 +123,7 @@ export const useMessenger = () => {
     socket?.disconnect()
     socket = null
     connected.value = false
+    usePresence().clear()
     unwatchPresence?.()
     unwatchPresence = undefined
   }

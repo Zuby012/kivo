@@ -22,14 +22,17 @@ const router = useRouter()
 const api = useApi()
 const store = useChatStore()
 const { user: me } = useAuth()
+const presence = usePresence()
 
-const online = computed(() => {
+const online = computed(() => presence.isOnline(userId.value))
+
+/*const online = computed(() => {
   if (!profile.value) return false
   const chat = store.chats.value.find(
     (c) => c.kind === 'direct' && c.remote_id === userId.value,
   )
   return !!chat?.online
-})
+})*/
 
 const userId = computed(() => String(route.params.id))
 const isSelf = computed(() => profile.value?.is_self ?? false)

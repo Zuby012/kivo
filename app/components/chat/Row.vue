@@ -5,7 +5,9 @@ const props = defineProps<{ chat: Chat; active?: boolean }>()
 
 const { user } = useAuth()
 const typing = useTyping()
+const presence = usePresence()
 
+const isOnline = computed(() => presence.isOnline(props.chat.remote_id))
 const isTyping = computed(() => typing.isTyping(props.chat.id))
 const time = computed(() => formatChatTime(props.chat.last_message_at))
 
@@ -44,7 +46,7 @@ const statusLabel = computed(() => {
     :class="active && 'bg-brand-700/40 ring-1 ring-brand-400/20'"
     :aria-current="active ? 'true' : undefined"
   >
-    <UiAvatar :src="chat.image" :name="chat.name" :online="chat.online" class="h-12 w-12 text-lg" />
+    <UiAvatar :src="chat.image" :name="chat.name" :online="isOnline" class="h-12 w-12 text-lg" />
 
     <div class="min-w-0 flex-1">
       <p class="truncate font-semibold">{{ chat.name }}</p>
