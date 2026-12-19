@@ -9,6 +9,8 @@ type Target = { kind: 'direct' | 'group'; remote_id: string }
 // One connection for the whole app (browser only)
 let socket: Socket | null = null
 
+let unwatchPresence: (() => void) | undefined
+
 export const useMessenger = () => {
   const { user, access_token, ensureSession, tokenValid } = useAuth()
   const store = useChatStore()
@@ -29,22 +31,41 @@ export const useMessenger = () => {
       auth: (cb) => cb({ token: access_token.value }),
     })
 
+    unwatchPresence = watch(
+      () => store.directContactIds().sort().join('|'),
+      (key) => {
+        if (!socket?.connected) return
+        if (!key) return
+        socket.emit('presence:subscribe', { user_ids: key.split('|') })
+      },
+    )
+
     socket.on('connect', () => {
       connected.value = true
       void flushPending()
       void (async () => {
-        await store.syncMessages()
-        await flushDelivered()
-        // After sync + delivered catch-up, if the user is sitting in a chat,
-        // anything synced into it (or still pending from a reconnect) should be
-        // marked viewed — otherwise they'd have to leave and re-enter for the
-        // sender's dot to go green.
-        const openId = store.getOpenChatId()
-        if (openId) await notifyViewed(openId)
+        try {
+          await store.syncMessages()
+          await flushDelivered()
+          // After sync + delivered catch-up, if the user is sitting in a chat,
+          // anything synced into it (or still pending from a reconnect) should be
+          // marked viewed — otherwise they'd have to leave and re-enter for the
+          // sender's dot to go green.
+          const openId = store.getOpenChatId()
+          if (openId) await notifyViewed(openId)
+        } finally {
+          subscribePresence()
+        }
       })()
     })
     socket.on('disconnect', () => {
       connected.value = false
+    })
+    socket.on('presence:update', (payload: { user_id: string; online: boolean }) => {
+      const chat = store.chats.value.find(
+        (c) => c.kind === 'direct' && c.remote_id === payload.user_id,
+      )
+      if (chat) chat.online = payload.online
     })
     socket.on('message:new', async (m: IncomingMessage) => {
       const { chatId, wasOpen } = await store.receive(m)
@@ -111,6 +132,19 @@ export const useMessenger = () => {
     socket?.disconnect()
     socket = null
     connected.value = false
+    unwatchPresence?.()
+    unwatchPresence = undefined
+  }
+
+  function subscribePresence() {
+    if (!socket?.connected) return
+    const ids = store.directContactIds()
+    if (ids.length) socket.emit('presence:subscribe', { user_ids: ids })
+  }
+
+  function notifyOffline() {
+    if (!socket?.connected) return
+    socket.emit('presence:offline')
   }
 
   // Sends one message. If we're offline it stays "sending" and goes out on reconnect.
@@ -171,5 +205,8 @@ export const useMessenger = () => {
     await store.markViewed(ids)
   }
 
-  return { connected, start, stop, send, retry, notifyViewed, sendTyping, stopTyping }
+  return { 
+    connected, 
+    start, stop, send, retry, notifyViewed, sendTyping, stopTyping, notifyOffline, subscribePresence 
+  }
 }

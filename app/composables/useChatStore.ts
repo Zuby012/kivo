@@ -315,6 +315,14 @@ export const useChatStore = () => {
     return promise
   }
 
+  function directContactIds(): string[] {
+    const ids = new Set<string>()
+    for (const c of chats.value) {
+      if (c.kind === 'direct') ids.add(c.remote_id)
+    }
+    return [...ids]
+  }
+
   // Messages saved while offline that still need to be sent
   async function pendingOutgoing() {
     const { sql } = await database()
@@ -376,9 +384,9 @@ export const useChatStore = () => {
   }
 
   return {
-  chats, status, messages, messagesStatus,
-  load, openChat, createDirectChat, receive, getOpenChatId, addOutgoing, setStatus, pendingOutgoing, reset,
-  syncMessages,
-  pendingDeliveredIds, markDelivered, pendingViewedIds, markViewed,
-}
+    chats, status, messages, messagesStatus,
+    load, openChat, createDirectChat, receive, getOpenChatId, addOutgoing, setStatus, pendingOutgoing, reset,
+    syncMessages,
+    pendingDeliveredIds, markDelivered, pendingViewedIds, markViewed, directContactIds,
+  }
 }
