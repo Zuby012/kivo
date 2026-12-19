@@ -23,6 +23,7 @@ const api = useApi()
 const store = useChatStore()
 const { user: me } = useAuth()
 const presence = usePresence()
+const voice = useVoiceCall()
 
 const online = computed(() => presence.isOnline(userId.value))
 
@@ -103,7 +104,8 @@ async function onChat() {
 }
 
 function onVoiceCall() {
-  navigateTo(`/calls/voice/${userId.value}`)
+  if (!profile.value) return
+  void voice.startCall(String(profile.value.id))
 }
 
 function onVideoCall() {
