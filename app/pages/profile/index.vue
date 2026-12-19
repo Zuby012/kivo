@@ -72,6 +72,7 @@ async function onLogout() {
           <ProfileHeader
             :user="user"
             :verified="isVerified"
+            :online="true"
             :posts="postsCount"
             :followers="followersCount"
             :following="followingCount"

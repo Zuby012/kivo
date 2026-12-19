@@ -11,6 +11,7 @@ interface HeaderUser {
 const props = defineProps<{
   user: HeaderUser
   verified?: boolean
+  online?: boolean
   posts?: number
   followers?: number
   following?: number
@@ -60,8 +61,9 @@ const stats = computed<Stat[]>(() => [
       <p v-if="user.bio" class="mt-2 text-brand-50/90">{{ user.bio }}</p>
 
       <div
+        v-if="online"
         class="mt-4 inline-flex items-center gap-2 rounded-full bg-brand-700/40 px-4 py-1.5
-               text-sm font-medium ring-1 ring-brand-200/10"
+              text-sm font-medium ring-1 ring-brand-200/10"
       >
         <span class="h-2.5 w-2.5 rounded-full bg-green-500" />
         Online

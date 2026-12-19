@@ -23,6 +23,14 @@ const api = useApi()
 const store = useChatStore()
 const { user: me } = useAuth()
 
+const online = computed(() => {
+  if (!profile.value) return false
+  const chat = store.chats.value.find(
+    (c) => c.kind === 'direct' && c.remote_id === userId.value,
+  )
+  return !!chat?.online
+})
+
 const userId = computed(() => String(route.params.id))
 const isSelf = computed(() => profile.value?.is_self ?? false)
 
@@ -191,7 +199,7 @@ async function onUnfollow() {
         <div class="space-y-4">
           <ProfileHeader
             :user="profile"
-            :posts="profile.posts_count"
+            :online="online"
             :followers="followersCount"
             :following="followingCount"
           />
