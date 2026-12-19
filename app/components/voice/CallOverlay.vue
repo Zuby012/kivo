@@ -5,6 +5,11 @@ const {
 } = useVoiceCall()
 
 const store = useChatStore()
+const showDevices = ref(false)
+
+watch(status, (s) => {
+  if (s === 'idle' || s === 'error') showDevices.value = false
+})
 
 const peerName = computed(() => {
   const id = remotePeerId.value ?? incoming.value?.peerId
@@ -75,11 +80,20 @@ onBeforeUnmount(() => { if (durationTimer) clearInterval(durationTimer) })
           >
             <Icon :name="muted ? 'lucide:mic-off' : 'lucide:mic'" class="h-6 w-6" />
           </button>
+          <button
+            v-if="status === 'active'"
+            class="btn-secondary h-16 w-16 rounded-full"
+            aria-label="Audio devices"
+            @click="showDevices = true"
+          >
+            <Icon name="lucide:settings-2" class="h-6 w-6" />
+          </button>
           <button class="btn-danger h-16 w-16 rounded-full" aria-label="Hang up" @click="hangUp">
             <Icon name="lucide:phone-off" class="h-6 w-6" />
           </button>
         </template>
       </div>
     </template>
+    <VoiceDevicePicker v-if="showDevices" @close="showDevices = false" />
   </div>
 </template>

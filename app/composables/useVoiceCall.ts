@@ -2,10 +2,12 @@ import Peer, { type MediaConnection } from 'peerjs'
 
 type CallStatus = 'idle' | 'calling' | 'ringing' | 'active' | 'reconnecting' | 'error'
 
-const CALL_TIMEOUT_MS = 30_000
-const RING_TIMEOUT_MS = 30_000
-const RECONNECT_TIMEOUT_MS = 10_000
-const PEER_OPEN_TIMEOUT_MS = 10_000
+const api = useApi()
+
+const CALL_TIMEOUT_MS = 120_000
+const RING_TIMEOUT_MS = 120_000
+const RECONNECT_TIMEOUT_MS = 60_000
+const PEER_OPEN_TIMEOUT_MS = 60_000
 
 interface IncomingCall {
   peerId: string
@@ -21,6 +23,17 @@ let remoteAudio: HTMLAudioElement | null = null
 let ringTimer: ReturnType<typeof setTimeout> | undefined
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let pendingCallId = 0
+let pendingSpeakerId: string | null = null
+
+const MIC_PREF_KEY = 'voice-mic-id'
+const SPEAKER_PREF_KEY = 'voice-speaker-id'
+
+function loadPref(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function savePref(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch {}
+}
 
 export const useVoiceCall = () => {
   const status = useState<CallStatus>('voice-status', () => 'idle')
@@ -29,6 +42,8 @@ export const useVoiceCall = () => {
   const error = useState<string>('voice-error', () => '')
   const muted = useState<boolean>('voice-muted', () => false)
   const startedAt = useState<number | null>('voice-started-at', () => null)
+  const currentMicId = useState<string | null>('voice-mic-id', () => loadPref(MIC_PREF_KEY))
+  const currentSpeakerId = useState<string | null>('voice-speaker-id', () => loadPref(SPEAKER_PREF_KEY))
 
   const { user } = useAuth()
 
@@ -142,12 +157,18 @@ export const useVoiceCall = () => {
     })
   }
 
-  function ensurePeer(): Promise<Peer> {
+  async function ensurePeer(): Promise<Peer> {
     if (peerInstance && !peerInstance.destroyed) {
       return peerInstance.open ? Promise.resolve(peerInstance) : waitForOpen(peerInstance)
     }
     if (!user.value) return Promise.reject(new Error('Not signed in'))
-    const p = new Peer(user.value.id)
+    const creds = await api<{ iceServers: RTCIceServer[] }>('/api/turn-credentials')
+
+    const p = new Peer(user.value.id, {
+    config: {
+        iceServers: creds.iceServers,
+    },
+    })
     peerInstance = p
     attachPeerListeners(p)
     return waitForOpen(p)
@@ -167,23 +188,33 @@ export const useVoiceCall = () => {
     peerInstance = null
   }
 
-  async function getAudio(): Promise<MediaStream> {
+  async function getAudio(deviceId?: string | null): Promise<MediaStream> {
     if (localStream) return localStream
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('Your browser does not support voice calls')
+        throw new Error('Your browser does not support voice calls')
     }
+    const prefer = deviceId ?? currentMicId.value ?? undefined
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
+        localStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+            echoCancellation: { ideal: true },
+            noiseSuppression: { ideal: true },
+            autoGainControl: { ideal: true },
+            // `ideal` falls back to the default mic if the saved device disappeared
+            ...(prefer ? { deviceId: { ideal: prefer } } : {}),
+        },
         video: false,
-      })
-      return localStream
+        })
+        // Record which device we actually got (in case fallback happened)
+        const used = localStream.getAudioTracks()[0]?.getSettings?.().deviceId
+        if (used) currentMicId.value = used
+        return localStream
     } catch (e: any) {
-      if (e?.name === 'NotAllowedError') throw new Error('Microphone permission denied')
-      if (e?.name === 'NotFoundError') throw new Error('No microphone found')
-      throw new Error('Could not access microphone')
+        if (e?.name === 'NotAllowedError') throw new Error('Microphone permission denied')
+        if (e?.name === 'NotFoundError') throw new Error('No microphone found')
+        throw new Error('Could not access microphone')
     }
-  }
+    }
 
   function attachRemoteStream(call: MediaConnection, callId: number) {
     call.on('stream', (stream) => {
@@ -192,7 +223,15 @@ export const useVoiceCall = () => {
         remoteAudio = new Audio()
         remoteAudio.autoplay = true
         document.body.appendChild(remoteAudio)
-      }
+        // Apply saved speaker preference if supported
+        const sinkTarget = currentSpeakerId.value ?? pendingSpeakerId
+        if (sinkTarget && 'setSinkId' in remoteAudio) {
+            ;(remoteAudio as any).setSinkId(sinkTarget).catch((e: any) => {
+            console.warn('[voice] could not apply saved speaker', e)
+            })
+        }
+        pendingSpeakerId = null
+        }
       remoteAudio.srcObject = stream
       remoteAudio.play().catch(() => {
         // Autoplay blocked. Retry on first user gesture.
@@ -326,9 +365,72 @@ export const useVoiceCall = () => {
     muted.value = !anyEnabled
   }
 
+  async function switchMic(deviceId: string) {
+    if (!navigator.mediaDevices?.getUserMedia) return
+    try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+            deviceId: { exact: deviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+        },
+        video: false,
+        })
+        const newTrack = newStream.getAudioTracks()[0]
+        if (!newTrack) throw new Error('No audio track in new stream')
+
+        // Swap the track on the live peer connection (works mid-call)
+        if (currentCall?.peerConnection) {
+        const sender = currentCall.peerConnection
+            .getSenders()
+            .find((s) => s.track?.kind === 'audio')
+        if (sender) await sender.replaceTrack(newTrack)
+        }
+
+        // Respect current mute state
+        if (muted.value) newTrack.enabled = false
+
+        // Stop the old stream's tracks
+        if (localStream && localStream !== newStream) {
+        localStream.getTracks().forEach((t) => t.stop())
+        }
+        localStream = newStream
+        currentMicId.value = deviceId
+        savePref(MIC_PREF_KEY, deviceId)
+    } catch (e: any) {
+        console.error('[voice] switchMic failed', e)
+        if (e?.name === 'NotAllowedError') error.value = 'Microphone permission denied'
+        else if (e?.name === 'OverconstrainedError') error.value = 'Microphone not available'
+        else error.value = 'Could not switch microphone'
+    }
+    }
+
+    async function setSpeaker(deviceId: string) {
+    currentSpeakerId.value = deviceId
+    savePref(SPEAKER_PREF_KEY, deviceId)
+
+    if (!remoteAudio) {
+        // Audio element not created yet (call hasn't started / no stream arrived) — remember for later
+        pendingSpeakerId = deviceId
+        return
+    }
+    if (!('setSinkId' in remoteAudio)) {
+        error.value = 'Speaker selection is not supported in this browser'
+        return
+    }
+    try {
+        await (remoteAudio as any).setSinkId(deviceId)
+    } catch (e: any) {
+        console.error('[voice] setSinkId failed', e)
+        error.value = 'Could not switch speaker'
+    }
+    }
+
   return {
     status, incoming, error, remotePeerId, muted, startedAt,
+    currentMicId, currentSpeakerId,
     startCall, answerCall, rejectCall, hangUp, toggleMute,
+    switchMic, setSpeaker,
     ensureRegistered, destroy,
-  }
+    }
 }
