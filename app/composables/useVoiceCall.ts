@@ -2,8 +2,6 @@ import Peer, { type MediaConnection } from 'peerjs'
 
 type CallStatus = 'idle' | 'calling' | 'ringing' | 'active' | 'reconnecting' | 'error'
 
-const api = useApi()
-
 const CALL_TIMEOUT_MS = 120_000
 const RING_TIMEOUT_MS = 120_000
 const RECONNECT_TIMEOUT_MS = 60_000
@@ -46,6 +44,7 @@ export const useVoiceCall = () => {
   const currentSpeakerId = useState<string | null>('voice-speaker-id', () => loadPref(SPEAKER_PREF_KEY))
 
   const { user } = useAuth()
+  const api = useApi()
 
   function clearRingTimer() {
     if (ringTimer) { clearTimeout(ringTimer); ringTimer = undefined }
