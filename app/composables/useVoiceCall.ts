@@ -58,6 +58,7 @@ export const useVoiceCall = () => {
   const muted = useState<boolean>('voice-muted', () => false)
   const startedAt = useState<number | null>('voice-started-at', () => null)
   const lastAttemptedPeerId = useState<string | null>('voice-last-attempted-peer-id', () => null)
+  const minimized = useState<boolean>('voice-minimized', () => false)
   const currentMicId = useState<string | null>('voice-mic-id', () => loadPref(MIC_PREF_KEY))
   const currentSpeakerId = useState<string | null>('voice-speaker-id', () => loadPref(SPEAKER_PREF_KEY))
 
@@ -106,6 +107,7 @@ export const useVoiceCall = () => {
     remotePeerId.value = null
     muted.value = false
     startedAt.value = null
+    minimized.value = false
     error.value = ''
     if (remoteAudio) {
         remoteAudio.srcObject = null
@@ -489,11 +491,22 @@ export const useVoiceCall = () => {
         void startCall(peerId)
     }
 
+    function minimize() {
+        if (status.value === 'calling' || status.value === 'active' || status.value === 'reconnecting') {
+            minimized.value = true
+        }
+    }
+
+    function maximize() {
+        minimized.value = false
+    }
+
   return {
     status, incoming, error, remotePeerId, muted, startedAt,
     currentMicId, currentSpeakerId, lastAttemptedPeerId,
+    minimized,
     startCall, answerCall, rejectCall, hangUp, toggleMute, callAgain,
-    switchMic, setSpeaker,
+    switchMic, setSpeaker, minimize, maximize,
     ensureRegistered, destroy,
   }
 }
