@@ -6,6 +6,17 @@ const {
 } = useVoiceCall()
 
 const store = useChatStore()
+const ringtone = useRingtone()
+
+watch(
+  status,
+  (s) => {
+    if (s === 'calling') ringtone.startRingback()
+    else if (s === 'ringing') ringtone.startRinging()
+    else ringtone.stop()
+  },
+  { immediate: true },
+)
 
 const showDevices = ref(false)
 
