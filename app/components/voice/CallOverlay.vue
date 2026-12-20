@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const {
   status, incoming, remotePeerId, muted, startedAt, error,
-  answerCall, rejectCall, hangUp, toggleMute,
+  lastAttemptedPeerId, answerCall, rejectCall, hangUp, toggleMute, callAgain,
 } = useVoiceCall()
 
 const store = useChatStore()
@@ -12,7 +12,7 @@ watch(status, (s) => {
 })
 
 const peerName = computed(() => {
-  const id = remotePeerId.value ?? incoming.value?.peerId
+  const id = remotePeerId.value ?? incoming.value?.peerId ?? lastAttemptedPeerId.value
   if (!id) return 'Unknown'
   const chat = store.chats.value.find((c) => c.kind === 'direct' && c.remote_id === id)
   return chat?.name ?? id.slice(0, 8)
@@ -44,10 +44,16 @@ onBeforeUnmount(() => { if (durationTimer) clearInterval(durationTimer) })
     <template v-if="status === 'error'">
       <Icon name="lucide:phone-off" class="h-16 w-16 text-red-400" />
       <div>
-        <p class="text-xl font-bold">Call failed</p>
-        <p class="mt-1 text-brand-200/80">{{ error }}</p>
+        <p class="text-xl font-bold">{{ error }}</p>
+        <p v-if="peerName !== 'Unknown'" class="mt-1 text-brand-200/70">{{ peerName }}</p>
       </div>
-      <button class="btn-primary" @click="hangUp">Close</button>
+      <div class="flex gap-3">
+        <button class="btn-secondary" @click="hangUp">Close</button>
+        <button v-if="lastAttemptedPeerId" class="btn-primary gap-2" @click="callAgain">
+          <Icon name="lucide:phone" class="h-5 w-5" />
+          {{ error === 'Missed call' ? 'Call back' : 'Call again' }}
+        </button>
+      </div>
     </template>
 
     <template v-else>

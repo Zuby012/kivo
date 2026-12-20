@@ -21,6 +21,7 @@ const emit = defineEmits<{
   'typing-stop': []
 }>()
 
+const voice = useVoiceCall()
 const presence = usePresence()
 
 const isOnline = computed(() => presence.isOnline(props.chat?.remote_id))
@@ -53,6 +54,11 @@ const messagesWithDays = computed(() => {
 
 const iconBtn =
   'grid h-10 w-10 place-items-center rounded-full bg-brand-700/40 text-brand-400 transition hover:bg-brand-700/60 lg:h-11 lg:w-11'
+
+function callVoice() {
+  if (!props.chat || props.chat.kind !== 'direct') return
+  void voice.startCall(String(props.chat.remote_id))
+}
 </script>
 
 <template>
@@ -100,8 +106,23 @@ const iconBtn =
         </div>
 
         <div class="flex gap-2 lg:gap-3">
-          <button type="button" aria-label="Voice call" :class="iconBtn"><Icon name="lucide:phone" class="h-5 w-5" /></button>
-          <button type="button" aria-label="Video call" :class="iconBtn"><Icon name="lucide:video" class="h-5 w-5" /></button>
+          <button
+            v-if="chat.kind === 'direct'"
+            type="button"
+            aria-label="Voice call"
+            :class="iconBtn"
+            @click="callVoice"
+          >
+            <Icon name="lucide:phone" class="h-5 w-5" />
+          </button>
+          <button
+            v-if="chat.kind === 'direct'"
+            type="button"
+            aria-label="Video call"
+            :class="iconBtn"
+          >
+            <Icon name="lucide:video" class="h-5 w-5" />
+          </button>
           <button type="button" aria-label="More options" :class="iconBtn"><Icon name="lucide:ellipsis-vertical" class="h-5 w-5" /></button>
         </div>
       </header>

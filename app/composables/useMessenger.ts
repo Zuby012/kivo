@@ -3,6 +3,7 @@ import type { Chat, IncomingMessage, Message } from '~/types/chat'
 import { useChatStore } from './useChatStore';
 import { useTyping } from './useTyping';
 import { usePresence } from './usePresence';
+import { emitCallSignal } from '~/utils/callSignals'
 
 type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
 type Target = { kind: 'direct' | 'group'; remote_id: string }
@@ -11,6 +12,8 @@ type Target = { kind: 'direct' | 'group'; remote_id: string }
 let socket: Socket | null = null
 
 let unwatchPresence: (() => void) | undefined
+
+export const getSocket = () => socket
 
 export const useMessenger = () => {
   const { user, access_token, ensureSession, tokenValid } = useAuth()
@@ -89,6 +92,10 @@ export const useMessenger = () => {
     socket.on('typing', (payload: { kind: Chat['kind']; chat: string; from: string; state: 'start' | 'stop' }) => {
       if (payload.state === 'start') typing.markTyping(payload.kind, payload.chat, payload.from)
       else typing.clearTyping(payload.kind, payload.chat, payload.from)
+    })
+
+    socket.on('call:signal', (p: { from: string; type: 'cancel' | 'reject' | 'end' }) => {
+      if (p?.type) emitCallSignal(p.type, p.from)
     })
 
     // Guard against storms: several connect_error events can fire while we're
