@@ -216,14 +216,41 @@ export const useVoiceCall = () => {
     if (peerInstance && !peerInstance.destroyed) {
       return peerInstance.open ? Promise.resolve(peerInstance) : waitForOpen(peerInstance)
     }
-    if (!user.value) return Promise.reject(new Error('Not signed in'))
-    const creds = await api<{ iceServers: RTCIceServer[] }>('/api/turn-credentials')
+    if (!user.value) throw new Error('Not signed in')
+
+    // Fetch TURN credentials from our backend. On failure, fall back to STUN only —
+    // the call may still work on WiFi but will fail on symmetric NATs.
+    let iceServers: RTCIceServer[] | undefined
+    try {
+      const res = await api<{ iceServers: RTCIceServer[] }>('/api/turn-credentials')
+      iceServers = res.iceServers
+    } catch (e) {
+      console.warn('[voice] could not fetch TURN credentials, falling back to STUN only', e)
+    }
+
+    // Check that we actually got a turn:/turns: server. Forcing `relay` without one
+    // means no valid candidate type → the call fails instantly.
+    const hasTurn = !!iceServers?.some((s) => {
+      const urls = Array.isArray(s.urls) ? s.urls : [s.urls]
+      return urls.some((u) => u.startsWith('turn:') || u.startsWith('turns:'))
+    })
+
+    const isCellular =
+      import.meta.client &&
+      'connection' in navigator &&
+      (navigator as any).connection?.type === 'cellular'
 
     const p = new Peer(user.value.id, {
-    config: {
-        iceServers: creds.iceServers,
-    },
+      config: {
+        iceServers: iceServers?.length
+          ? iceServers
+          : [{ urls: 'stun:stun.l.google.com:19302' }],
+        // Force TURN relay on cellular only when we actually have a TURN server.
+        // On WiFi, `all` lets ICE try direct first and fall back to TURN.
+        iceTransportPolicy: isCellular && hasTurn ? 'relay' : 'all',
+      },
     })
+
     peerInstance = p
     attachPeerListeners(p)
     return waitForOpen(p)
@@ -316,9 +343,17 @@ export const useVoiceCall = () => {
         const state = pc.iceConnectionState
         if (state === 'disconnected' && status.value === 'active') {
           status.value = 'reconnecting'
+          clearReconnectTimer()
+          // Give ICE time to recover on its own (typically 3–8s for a network switch)
           reconnectTimer = setTimeout(() => {
-            if (status.value === 'reconnecting') fail('Connection lost')
-          }, RECONNECT_TIMEOUT_MS)
+            if (status.value !== 'reconnecting') return
+            // Still disconnected — restart ICE with the current network path.
+            // This is what recovers WiFi↔cellular handoffs.
+            try { pc.restartIce() } catch {}
+            reconnectTimer = setTimeout(() => {
+              if (status.value === 'reconnecting') fail('Connection lost')
+            }, RECONNECT_TIMEOUT_MS)
+          }, 10_000)
         } else if (state === 'connected' || state === 'completed') {
           if (status.value === 'reconnecting') {
             clearReconnectTimer()
