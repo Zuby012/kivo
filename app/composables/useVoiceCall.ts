@@ -1,53 +1,60 @@
 import Peer, { type MediaConnection } from 'peerjs'
+import { shallowRef } from 'vue'
 import { onCallSignal } from '~/utils/callSignals'
 import { getSocket } from './useMessenger'
 
 type CallStatus = 'idle' | 'calling' | 'ringing' | 'active' | 'reconnecting' | 'error'
 
-const CALL_TIMEOUT_MS = 120_000
-const RING_TIMEOUT_MS = 120_000
-const RECONNECT_TIMEOUT_MS = 60_000
-const PEER_OPEN_TIMEOUT_MS = 60_000
+const CALL_TIMEOUT_MS = 30_000
+const RING_TIMEOUT_MS = 30_000
+const RECONNECT_TIMEOUT_MS = 10_000
+const ICE_RESTART_AFTER_MS = 10_000
+const ICE_FAIL_AFTER_RESTART_MS = 15_000
+const PEER_OPEN_TIMEOUT_MS = 10_000
 
 interface IncomingCall {
   peerId: string
   connection: MediaConnection
+  video: boolean
 }
 
-// Module-level, client-only. Never serialized — Peer / MediaStream / MediaConnection
-// cannot survive SSR state snapshots, so they must not live in useState.
+// ---------- module-level state (client-only) ----------
 let peerInstance: Peer | null = null
-let localStream: MediaStream | null = null
 let currentCall: MediaConnection | null = null
 let remoteAudio: HTMLAudioElement | null = null
+let remoteVideo: HTMLVideoElement | null = null
 let ringTimer: ReturnType<typeof setTimeout> | undefined
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let pendingCallId = 0
 let pendingSpeakerId: string | null = null
 
+// MediaStream can't go through useState — Vue's deep proxy would break its
+// methods. shallowRef at module scope is shared across components AND doesn't
+// proxy the object.
+const localStreamRef = shallowRef<MediaStream | null>(null)
+const remoteStreamRef = shallowRef<MediaStream | null>(null)
+
 const MIC_PREF_KEY = 'voice-mic-id'
 const SPEAKER_PREF_KEY = 'voice-speaker-id'
-
-function forceCloseConnection(conn: MediaConnection | null | undefined) {
-  if (!conn) return
-  try {
-    // PeerJS's MediaConnection.close() silently returns when open === false,
-    // which is the state during ringing (before the SDP answer arrives). That
-    // means close() never sends the LEAVE signal, so the other side never
-    // learns the call was rejected or cancelled. Force it open first so the
-    // guard passes and LEAVE actually goes out.
-    ;(conn as any)._open = true
-    conn.close()
-  } catch (e) {
-    console.error('[voice] forceCloseConnection failed', e)
-  }
-}
 
 function loadPref(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
 function savePref(key: string, value: string) {
   try { localStorage.setItem(key, value) } catch {}
+}
+
+function forceCloseConnection(conn: MediaConnection | null | undefined) {
+  if (!conn) return
+  try {
+    // PeerJS's MediaConnection.close() no-ops when open === false (ringing state).
+    // Forcing _open = true lets close() send the LEAVE. Socket signal is the
+    // backup for this (see onCallSignal handler).
+    ;(conn as any)._open = true
+    conn.close()
+  } catch (e) {
+    console.error('[voice] forceCloseConnection failed', e)
+  }
 }
 
 export const useVoiceCall = () => {
@@ -58,30 +65,33 @@ export const useVoiceCall = () => {
   const muted = useState<boolean>('voice-muted', () => false)
   const startedAt = useState<number | null>('voice-started-at', () => null)
   const lastAttemptedPeerId = useState<string | null>('voice-last-attempted-peer-id', () => null)
-  const minimized = useState<boolean>('voice-minimized', () => false)
   const currentMicId = useState<string | null>('voice-mic-id', () => loadPref(MIC_PREF_KEY))
   const currentSpeakerId = useState<string | null>('voice-speaker-id', () => loadPref(SPEAKER_PREF_KEY))
+  const minimized = useState<boolean>('voice-minimized', () => false)
+  const isVideo = useState<boolean>('voice-is-video', () => false)
+  const cameraOn = useState<boolean>('voice-camera-on', () => true)
 
   const { user } = useAuth()
   const api = useApi()
 
+  // Call lifecycle signals from the other side (Socket.IO relay).
   onCallSignal((signal, fromPeerId) => {
     if (signal === 'reject') {
-        if (status.value === 'calling' && remotePeerId.value === fromPeerId) fail('Call declined')
+      if (status.value === 'calling' && remotePeerId.value === fromPeerId) fail('Call declined')
     } else if (signal === 'cancel') {
-        if (status.value === 'ringing' && incoming.value?.peerId === fromPeerId) {
-            clearRingTimer()
-            forceCloseConnection(incoming.value?.connection)
-            incoming.value = null
-            lastAttemptedPeerId.value = fromPeerId
-            error.value = 'Missed call'
-            status.value = 'error'
-        }
+      if (status.value === 'ringing' && incoming.value?.peerId === fromPeerId) {
+        clearRingTimer()
+        forceCloseConnection(incoming.value?.connection)
+        incoming.value = null
+        lastAttemptedPeerId.value = fromPeerId
+        error.value = 'Missed call'
+        status.value = 'error'
+      }
     } else if (signal === 'end') {
-        if ((status.value === 'active' || status.value === 'reconnecting') && remotePeerId.value === fromPeerId) {
-    reset()
+      if ((status.value === 'active' || status.value === 'reconnecting') && remotePeerId.value === fromPeerId) {
+        reset()
+      }
     }
-   }
   })
 
   function clearRingTimer() {
@@ -91,8 +101,6 @@ export const useVoiceCall = () => {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined }
   }
 
-  // Full reset. Increments pendingCallId FIRST so any in-flight callbacks from
-  // the previous call see the increment and bail out before we close the call.
   function reset(notifyRemote = false) {
     const wasCalling = status.value === 'calling'
     const wasActive = status.value === 'active' || status.value === 'reconnecting'
@@ -107,21 +115,29 @@ export const useVoiceCall = () => {
     remotePeerId.value = null
     muted.value = false
     startedAt.value = null
-    minimized.value = false
     error.value = ''
+    minimized.value = false
+    isVideo.value = false
+    cameraOn.value = true
+    remoteStreamRef.value = null
+
     if (remoteAudio) {
-        remoteAudio.srcObject = null
-        remoteAudio.remove()
-        remoteAudio = null
+      remoteAudio.srcObject = null
+      remoteAudio.remove()
+      remoteAudio = null
     }
-    if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop())
-        localStream = null
+    if (remoteVideo) {
+      remoteVideo.srcObject = null
+      remoteVideo = null
+    }
+    if (localStreamRef.value) {
+      localStreamRef.value.getTracks().forEach((t) => t.stop())
+      localStreamRef.value = null
     }
 
     if (notifyRemote && target) {
-        const type = wasCalling ? 'cancel' : wasActive ? 'end' : null
-        if (type) getSocket()?.emit('call:signal', { to: target, type })
+      const type = wasCalling ? 'cancel' : wasActive ? 'end' : null
+      if (type) getSocket()?.emit('call:signal', { to: target, type })
     }
   }
 
@@ -139,23 +155,24 @@ export const useVoiceCall = () => {
         forceCloseConnection(call)
         return
       }
-      incoming.value = { peerId: call.peer, connection: call }
+      const video = !!(call.metadata as any)?.video
+      incoming.value = { peerId: call.peer, connection: call, video }
       status.value = 'ringing'
 
-     ringTimer = setTimeout(() => {
+      ringTimer = setTimeout(() => {
         if (status.value === 'ringing') {
-            const peerId = incoming.value?.peerId
-            forceCloseConnection(incoming.value?.connection)
-            incoming.value = null
-            if (peerId) {
-                lastAttemptedPeerId.value = peerId
-                error.value = 'Missed call'
-                status.value = 'error'
-            } else {
-                status.value = 'idle'
-            }
-            }
-        }, RING_TIMEOUT_MS) 
+          const peerId = incoming.value?.peerId
+          forceCloseConnection(incoming.value?.connection)
+          incoming.value = null
+          if (peerId) {
+            lastAttemptedPeerId.value = peerId
+            error.value = 'Missed call'
+            status.value = 'error'
+          } else {
+            status.value = 'idle'
+          }
+        }
+      }, RING_TIMEOUT_MS)
 
       call.on('close', () => {
         if (status.value === 'ringing') {
@@ -168,36 +185,28 @@ export const useVoiceCall = () => {
 
     p.on('error', (err: any) => {
       const type = err?.type
-      if (type === 'peer-unavailable' && status.value === 'calling') {
-        fail('User is offline')
-      }
-      // 'unavailable-id' handled in waitForOpen. Network errors: PeerJS retries.
+      if (type === 'peer-unavailable' && status.value === 'calling') fail('User is offline')
     })
   }
 
   function waitForOpen(p: Peer): Promise<Peer> {
     if (p.destroyed) return Promise.reject(new Error('Peer destroyed'))
     if (p.open) return Promise.resolve(p)
-
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        cleanupListeners()
+        cleanup()
         p.destroy()
         peerInstance = null
         reject(new Error('Could not connect to PeerServer'))
       }, PEER_OPEN_TIMEOUT_MS)
-
-      function cleanupListeners() {
+      function cleanup() {
         clearTimeout(timer)
         p.off('open', onOpen)
         p.off('error', onError)
       }
-      function onOpen() {
-        cleanupListeners()
-        resolve(p)
-      }
+      function onOpen() { cleanup(); resolve(p) }
       function onError(err: any) {
-        cleanupListeners()
+        cleanup()
         p.destroy()
         peerInstance = null
         if (err?.type === 'unavailable-id') {
@@ -206,7 +215,6 @@ export const useVoiceCall = () => {
           reject(new Error(err?.message ?? 'PeerServer error'))
         }
       }
-
       p.once('open', onOpen)
       p.once('error', onError)
     })
@@ -214,12 +222,11 @@ export const useVoiceCall = () => {
 
   async function ensurePeer(): Promise<Peer> {
     if (peerInstance && !peerInstance.destroyed) {
-      return peerInstance.open ? Promise.resolve(peerInstance) : waitForOpen(peerInstance)
+      if (peerInstance.open) return peerInstance
+      try { return await waitForOpen(peerInstance) } catch { /* fall through */ }
     }
     if (!user.value) throw new Error('Not signed in')
 
-    // Fetch TURN credentials from our backend. On failure, fall back to STUN only —
-    // the call may still work on WiFi but will fail on symmetric NATs.
     let iceServers: RTCIceServer[] | undefined
     try {
       const res = await api<{ iceServers: RTCIceServer[] }>('/api/turn-credentials')
@@ -228,8 +235,6 @@ export const useVoiceCall = () => {
       console.warn('[voice] could not fetch TURN credentials, falling back to STUN only', e)
     }
 
-    // Check that we actually got a turn:/turns: server. Forcing `relay` without one
-    // means no valid candidate type → the call fails instantly.
     const hasTurn = !!iceServers?.some((s) => {
       const urls = Array.isArray(s.urls) ? s.urls : [s.urls]
       return urls.some((u) => u.startsWith('turn:') || u.startsWith('turns:'))
@@ -242,26 +247,17 @@ export const useVoiceCall = () => {
 
     const p = new Peer(user.value.id, {
       config: {
-        iceServers: iceServers?.length
-          ? iceServers
-          : [{ urls: 'stun:stun.l.google.com:19302' }],
-        // Force TURN relay on cellular only when we actually have a TURN server.
-        // On WiFi, `all` lets ICE try direct first and fall back to TURN.
+        iceServers: iceServers?.length ? iceServers : [{ urls: 'stun:stun.l.google.com:19302' }],
         iceTransportPolicy: isCellular && hasTurn ? 'relay' : 'all',
       },
     })
-
     peerInstance = p
     attachPeerListeners(p)
     return waitForOpen(p)
   }
 
   async function ensureRegistered() {
-    try {
-      await ensurePeer()
-    } catch (e) {
-      console.warn('[voice] peer registration failed:', e)
-    }
+    try { await ensurePeer() } catch (e) { console.warn('[voice] peer registration failed:', e) }
   }
 
   function destroy() {
@@ -270,72 +266,77 @@ export const useVoiceCall = () => {
     peerInstance = null
   }
 
-  async function getAudio(deviceId?: string | null): Promise<MediaStream> {
-    if (localStream) return localStream
+  async function getMedia(video: boolean): Promise<MediaStream> {
+    if (localStreamRef.value) {
+      const hasVideo = localStreamRef.value.getVideoTracks().length > 0
+      if (video && !hasVideo) {
+        localStreamRef.value.getTracks().forEach((t) => t.stop())
+        localStreamRef.value = null
+      } else {
+        return localStreamRef.value
+      }
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Your browser does not support voice calls')
+      throw new Error('Your browser does not support calls')
     }
-    const prefer = deviceId ?? currentMicId.value ?? undefined
+    const prefer = currentMicId.value ?? undefined
+    const constraints: MediaStreamConstraints = {
+      audio: {
+        echoCancellation: { ideal: true },
+        noiseSuppression: { ideal: true },
+        autoGainControl: { ideal: true },
+        ...(prefer ? { deviceId: { ideal: prefer } } : {}),
+      },
+      video: video
+        ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+        : false,
+    }
     try {
-        localStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-            echoCancellation: { ideal: true },
-            noiseSuppression: { ideal: true },
-            autoGainControl: { ideal: true },
-            // `ideal` falls back to the default mic if the saved device disappeared
-            ...(prefer ? { deviceId: { ideal: prefer } } : {}),
-        },
-        video: false,
-        })
-        // Record which device we actually got (in case fallback happened)
-        const used = localStream.getAudioTracks()[0]?.getSettings?.().deviceId
-        if (used) currentMicId.value = used
-        return localStream
+      const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      localStreamRef.value = stream
+      const used = stream.getAudioTracks()[0]?.getSettings?.().deviceId
+      if (used) currentMicId.value = used
+      return stream
     } catch (e: any) {
-        if (e?.name === 'NotAllowedError') throw new Error('Microphone permission denied')
-        if (e?.name === 'NotFoundError') throw new Error('No microphone found')
-        throw new Error('Could not access microphone')
+      if (e?.name === 'NotAllowedError') {
+        throw new Error(video ? 'Camera and microphone permission denied' : 'Microphone permission denied')
+      }
+      if (e?.name === 'NotFoundError') {
+        throw new Error(video ? 'No camera or microphone found' : 'No microphone found')
+      }
+      throw new Error(video ? 'Could not access camera or microphone' : 'Could not access microphone')
     }
-    }
+  }
 
   function attachRemoteStream(call: MediaConnection, callId: number) {
     call.on('stream', (stream) => {
       if (callId !== pendingCallId) return
-      if (!remoteAudio) {
-        remoteAudio = new Audio()
-        remoteAudio.autoplay = true
-        document.body.appendChild(remoteAudio)
-        // Apply saved speaker preference if supported
-        const sinkTarget = currentSpeakerId.value ?? pendingSpeakerId
-        if (sinkTarget && 'setSinkId' in remoteAudio) {
-            ;(remoteAudio as any).setSinkId(sinkTarget).catch((e: any) => {
-            console.warn('[voice] could not apply saved speaker', e)
-            })
+      remoteStreamRef.value = stream
+      if (!isVideo.value) {
+        // Audio call — hidden <audio> on document.body (v-show on overlay doesn't
+        // affect document.body elements, so audio keeps playing when minimized)
+        if (!remoteAudio) {
+          remoteAudio = new Audio()
+          remoteAudio.autoplay = true
+          document.body.appendChild(remoteAudio)
+          const sinkTarget = currentSpeakerId.value ?? pendingSpeakerId
+          if (sinkTarget && 'setSinkId' in remoteAudio) {
+            ;(remoteAudio as any).setSinkId(sinkTarget).catch(() => {})
+          }
+          pendingSpeakerId = null
         }
-        pendingSpeakerId = null
-        }
-      remoteAudio.srcObject = stream
-      remoteAudio.play().catch(() => {
-        // Autoplay blocked. Retry on first user gesture.
-        const retry = () => {
-          remoteAudio?.play().catch(() => {})
-          document.removeEventListener('click', retry)
-        }
-        document.addEventListener('click', retry)
-      })
+        remoteAudio.srcObject = stream
+        remoteAudio.play().catch(() => {
+          const retry = () => { remoteAudio?.play().catch(() => {}); document.removeEventListener('click', retry) }
+          document.addEventListener('click', retry)
+        })
+      }
+      // Video call: overlay's <video> handles playback (watcher binds remoteStreamRef)
     })
 
-    call.on('close', () => {
-      if (callId !== pendingCallId) return
-      reset()
-    })
+    call.on('close', () => { if (callId === pendingCallId) reset() })
+    call.on('error', (e: any) => { if (callId === pendingCallId) fail(e?.message ?? 'Call error') })
 
-    call.on('error', (e: any) => {
-      if (callId !== pendingCallId) return
-      fail(e?.message ?? 'Call error')
-    })
-
-    // Watch ICE state for network loss / recovery.
     const pc = call.peerConnection
     if (pc) {
       pc.oniceconnectionstatechange = () => {
@@ -344,21 +345,15 @@ export const useVoiceCall = () => {
         if (state === 'disconnected' && status.value === 'active') {
           status.value = 'reconnecting'
           clearReconnectTimer()
-          // Give ICE time to recover on its own (typically 3–8s for a network switch)
           reconnectTimer = setTimeout(() => {
             if (status.value !== 'reconnecting') return
-            // Still disconnected — restart ICE with the current network path.
-            // This is what recovers WiFi↔cellular handoffs.
             try { pc.restartIce() } catch {}
             reconnectTimer = setTimeout(() => {
               if (status.value === 'reconnecting') fail('Connection lost')
-            }, RECONNECT_TIMEOUT_MS)
-          }, 10_000)
+            }, ICE_FAIL_AFTER_RESTART_MS)
+          }, ICE_RESTART_AFTER_MS)
         } else if (state === 'connected' || state === 'completed') {
-          if (status.value === 'reconnecting') {
-            clearReconnectTimer()
-            status.value = 'active'
-          }
+          if (status.value === 'reconnecting') { clearReconnectTimer(); status.value = 'active' }
         } else if (state === 'failed') {
           fail('Connection failed')
         }
@@ -366,10 +361,10 @@ export const useVoiceCall = () => {
     }
   }
 
-  async function startCall(targetPeerId: string) {
+  async function startCall(targetPeerId: string, video = false) {
     if (status.value !== 'idle' && status.value !== 'error') {
-        console.warn('[voice] call attempt while already', status.value)
-        return
+      console.warn('[voice] call attempt while already', status.value)
+      return
     }
     if (!user.value) return
     if (String(targetPeerId) === String(user.value.id)) {
@@ -377,22 +372,21 @@ export const useVoiceCall = () => {
       return
     }
 
+    isVideo.value = video
     const callId = ++pendingCallId
     status.value = 'calling'
     remotePeerId.value = targetPeerId
     error.value = ''
 
     try {
-      const [p, stream] = await Promise.all([ensurePeer(), getAudio()])
+      const [p, stream] = await Promise.all([ensurePeer(), getMedia(video)])
       if (callId !== pendingCallId) return
 
-      const call = p.call(targetPeerId, stream)
+      const call = p.call(targetPeerId, stream, { metadata: { video } })
       if (!call) { fail('Could not start call'); return }
       currentCall = call
 
       attachRemoteStream(call, callId)
-
-      // Caller's 'stream' fires when the callee answers.
       call.on('stream', () => {
         if (callId !== pendingCallId) return
         if (status.value === 'calling') {
@@ -402,11 +396,8 @@ export const useVoiceCall = () => {
         }
       })
 
-      // No-answer timeout.
       ringTimer = setTimeout(() => {
-        if (status.value === 'calling' && callId === pendingCallId) {
-          fail('No answer')
-        }
+        if (status.value === 'calling' && callId === pendingCallId) fail('No answer')
       }, CALL_TIMEOUT_MS)
     } catch (e: any) {
       if (callId !== pendingCallId) return
@@ -417,23 +408,24 @@ export const useVoiceCall = () => {
   async function answerCall() {
     if (!incoming.value) return
     clearRingTimer()
-    const { connection } = incoming.value
-    remotePeerId.value = connection.peer        // ← add this
+    const { connection, video: wantsVideo } = incoming.value
+    remotePeerId.value = connection.peer
     incoming.value = null
+    isVideo.value = wantsVideo
     const callId = ++pendingCallId
     error.value = ''
 
     try {
-        const stream = await getAudio()
-        if (callId !== pendingCallId) { forceCloseConnection(connection); return }
-        currentCall = connection
-        status.value = 'active'
-        startedAt.value = Date.now()
-        connection.answer(stream)
-        attachRemoteStream(connection, callId)
+      const stream = await getMedia(wantsVideo)
+      if (callId !== pendingCallId) { forceCloseConnection(connection); return }
+      currentCall = connection
+      status.value = 'active'
+      startedAt.value = Date.now()
+      connection.answer(stream)
+      attachRemoteStream(connection, callId)
     } catch (e: any) {
-        forceCloseConnection(connection)
-        fail(e?.message ?? 'Could not answer')
+      forceCloseConnection(connection)
+      fail(e?.message ?? 'Could not answer')
     }
   }
 
@@ -446,102 +438,104 @@ export const useVoiceCall = () => {
     if (peerId) getSocket()?.emit('call:signal', { to: peerId, type: 'reject' })
   }
 
-  function hangUp() {
-    reset(true)
-  }
+  function hangUp() { reset(true) }
 
   function toggleMute() {
-    if (!localStream) return
-    const tracks = localStream.getAudioTracks()
+    if (!localStreamRef.value) return
+    const tracks = localStreamRef.value.getAudioTracks()
     const anyEnabled = tracks.some((t) => t.enabled)
     tracks.forEach((t) => (t.enabled = !anyEnabled))
     muted.value = anyEnabled
+  }
+
+  function toggleCamera() {
+    if (!localStreamRef.value) return
+    const tracks = localStreamRef.value.getVideoTracks()
+    if (!tracks.length) return
+    const anyEnabled = tracks.some((t) => t.enabled)
+    tracks.forEach((t) => (t.enabled = !anyEnabled))
+    cameraOn.value = anyEnabled
+  }
+
+  function callAgain() {
+    if (!lastAttemptedPeerId.value) return
+    const peerId = lastAttemptedPeerId.value
+    lastAttemptedPeerId.value = null
+    void startCall(peerId, isVideo.value)
+  }
+
+  function minimize() {
+    if (status.value === 'calling' || status.value === 'active' || status.value === 'reconnecting') {
+      minimized.value = true
     }
+  }
+  function maximize() { minimized.value = false }
 
   async function switchMic(deviceId: string) {
     if (!navigator.mediaDevices?.getUserMedia) return
     try {
-        const newStream = await navigator.mediaDevices.getUserMedia({
+      const newStream = await navigator.mediaDevices.getUserMedia({
         audio: {
-            deviceId: { exact: deviceId },
-            echoCancellation: true,
-            noiseSuppression: true,
+          deviceId: { exact: deviceId },
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: true },
         },
         video: false,
-        })
-        const newTrack = newStream.getAudioTracks()[0]
-        if (!newTrack) throw new Error('No audio track in new stream')
+      })
+      const newAudioTrack = newStream.getAudioTracks()[0]
+      if (!newAudioTrack) throw new Error('No audio track in new stream')
 
-        // Swap the track on the live peer connection (works mid-call)
-        if (currentCall?.peerConnection) {
-        const sender = currentCall.peerConnection
-            .getSenders()
-            .find((s) => s.track?.kind === 'audio')
-        if (sender) await sender.replaceTrack(newTrack)
-        }
+      // Preserve any active video tracks — a video call's camera must not stop
+      // when the mic is switched.
+      const videoTracks = localStreamRef.value?.getVideoTracks() ?? []
+      const combined = new MediaStream([newAudioTrack, ...videoTracks])
 
-        // Respect current mute state
-        if (muted.value) newTrack.enabled = false
+      if (currentCall?.peerConnection) {
+        const sender = currentCall.peerConnection.getSenders().find((s) => s.track?.kind === 'audio')
+        if (sender) await sender.replaceTrack(newAudioTrack)
+      }
+      localStreamRef.value?.getAudioTracks().forEach((t) => t.stop())
+      localStreamRef.value = combined
 
-        // Stop the old stream's tracks
-        if (localStream && localStream !== newStream) {
-        localStream.getTracks().forEach((t) => t.stop())
-        }
-        localStream = newStream
-        currentMicId.value = deviceId
-        savePref(MIC_PREF_KEY, deviceId)
+      if (muted.value) newAudioTrack.enabled = false
+      currentMicId.value = deviceId
+      savePref(MIC_PREF_KEY, deviceId)
     } catch (e: any) {
-        console.error('[voice] switchMic failed', e)
-        if (e?.name === 'NotAllowedError') error.value = 'Microphone permission denied'
-        else if (e?.name === 'OverconstrainedError') error.value = 'Microphone not available'
-        else error.value = 'Could not switch microphone'
+      console.error('[voice] switchMic failed', e)
+      if (e?.name === 'NotAllowedError') error.value = 'Microphone permission denied'
+      else if (e?.name === 'OverconstrainedError') error.value = 'Microphone not available'
+      else error.value = 'Could not switch microphone'
     }
-    }
+  }
 
-    async function setSpeaker(deviceId: string) {
-        currentSpeakerId.value = deviceId
-        savePref(SPEAKER_PREF_KEY, deviceId)
-
-        if (!remoteAudio) {
-            // Audio element not created yet (call hasn't started / no stream arrived) — remember for later
-            pendingSpeakerId = deviceId
-            return
-        }
-        if (!('setSinkId' in remoteAudio)) {
-            error.value = 'Speaker selection is not supported in this browser'
-            return
-        }
-        try {
-            await (remoteAudio as any).setSinkId(deviceId)
-        } catch (e: any) {
-            console.error('[voice] setSinkId failed', e)
-            error.value = 'Could not switch speaker'
-        }
+  async function setSpeaker(deviceId: string) {
+    currentSpeakerId.value = deviceId
+    savePref(SPEAKER_PREF_KEY, deviceId)
+    const el = isVideo.value ? remoteVideo : remoteAudio
+    if (!el) { pendingSpeakerId = deviceId; return }
+    if (!('setSinkId' in el)) {
+      error.value = 'Speaker selection is not supported in this browser'
+      return
     }
+    try { await (el as any).setSinkId(deviceId) }
+    catch (e: any) { console.error('[voice] setSinkId failed', e); error.value = 'Could not switch speaker' }
+  }
 
-    function callAgain() {
-        if (!lastAttemptedPeerId.value) return
-        const peerId = lastAttemptedPeerId.value
-        lastAttemptedPeerId.value = null
-        void startCall(peerId)
+  function bindRemoteVideo(el: HTMLVideoElement | null) {
+    remoteVideo = el
+    if (el && currentSpeakerId.value && 'setSinkId' in el) {
+      ;(el as any).setSinkId(currentSpeakerId.value).catch(() => {})
     }
-
-    function minimize() {
-        if (status.value === 'calling' || status.value === 'active' || status.value === 'reconnecting') {
-            minimized.value = true
-        }
-    }
-
-    function maximize() {
-        minimized.value = false
-    }
+  }
 
   return {
     status, incoming, error, remotePeerId, muted, startedAt,
-    currentMicId, currentSpeakerId, lastAttemptedPeerId,
-    minimized,
-    startCall, answerCall, rejectCall, hangUp, toggleMute, callAgain,
-    switchMic, setSpeaker, minimize, maximize,
+    currentMicId, currentSpeakerId, lastAttemptedPeerId, minimized,
+    isVideo, cameraOn,
+    localStream: localStreamRef, remoteStream: remoteStreamRef,
+    startCall, answerCall, rejectCall, hangUp, toggleMute, toggleCamera, callAgain,
+    switchMic, setSpeaker, minimize, maximize, bindRemoteVideo,
     ensureRegistered, destroy,
   }
 }

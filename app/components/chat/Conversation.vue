@@ -59,6 +59,11 @@ function callVoice() {
   if (!props.chat || props.chat.kind !== 'direct') return
   void voice.startCall(String(props.chat.remote_id))
 }
+
+function callVideo() {
+  if (!props.chat || props.chat.kind !== 'direct') return
+  void voice.startCall(String(props.chat.remote_id), true)
+}
 </script>
 
 <template>
@@ -120,6 +125,7 @@ function callVoice() {
             type="button"
             aria-label="Video call"
             :class="iconBtn"
+            @click="callVideo"
           >
             <Icon name="lucide:video" class="h-5 w-5" />
           </button>

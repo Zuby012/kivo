@@ -109,7 +109,8 @@ function onVoiceCall() {
 }
 
 function onVideoCall() {
-  navigateTo(`/calls/video/${userId.value}`)
+  if (!profile.value) return
+  void voice.startCall(String(profile.value.id), true)
 }
 
 async function onFollow() {
