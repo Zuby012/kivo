@@ -652,100 +652,123 @@ export const useVoiceCall = () => {
     if (status.value !== 'active' || !isVideo.value) return
     if (!currentCall?.peerConnection || !localStreamRef.value) return
 
-    switchingCamera = true
-    try {
-      const currentTrack = localStreamRef.value.getVideoTracks()[0]
-      if (!currentTrack) {
-        console.warn('[voice] switchCamera: no local video track')
-        return
-      }
+    const pc = currentCall.peerConnection
+    const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+    if (!sender) {
+      console.warn('[voice] switchCamera: no video sender')
+      return
+    }
+    const currentTrack = localStreamRef.value.getVideoTracks()[0]
+    if (!currentTrack) {
+      console.warn('[voice] switchCamera: no local video track')
+      return
+    }
 
-      const settings = currentTrack.getSettings?.() ?? {}
-      const currentDeviceId = settings.deviceId || ''
-      const currentFacing = settings.facingMode // 'user' | 'environment' | undefined
-      console.log('[voice] switchCamera: start', { currentDeviceId, currentFacing })
+    switchingCamera = true
+    const originalTrackId = currentTrack.id           // unique per MediaStreamTrack, always populated
+    const originalDeviceId = currentTrack.getSettings?.().deviceId || ''
+    const originalFacing = currentTrack.getSettings?.().facingMode
+    const audioTracks = localStreamRef.value.getAudioTracks()
+    console.log('[voice] switchCamera: start', {
+      originalTrackId, originalDeviceId, originalFacing,
+    })
+
+    try {
+      // Stop the old track first — many mobile browsers won't grant a different
+      // camera while the current one is still held open.
+      await sender.replaceTrack(null).catch(() => {})
+      currentTrack.stop()
 
       let newTrack: MediaStreamTrack | null = null
 
-      // Attempt 1: facingMode toggle — reliable on mobile. `ideal` never throws
-      // (unlike `exact`), so it works even if the device has no rear camera.
-      if (currentFacing === 'user' || currentFacing === 'environment') {
-        const targetFacing = currentFacing === 'user' ? 'environment' : 'user'
+      // --- Strategy 1: facingMode toggle (mobile-reliable when facingMode is set) ---
+      if (originalFacing === 'user' || originalFacing === 'environment') {
+        const targetFacing = originalFacing === 'user' ? 'environment' : 'user'
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
           })
           const track = stream.getVideoTracks()[0]
-          const newDeviceId = track?.getSettings?.().deviceId || ''
-          console.log('[voice] switchCamera: facingMode attempt →', targetFacing, 'deviceId =', newDeviceId)
-          if (track && (!currentDeviceId || newDeviceId !== currentDeviceId)) {
+          const s = track?.getSettings?.() ?? {}
+          console.log('[voice] switchCamera: facingMode result', {
+            targetFacing, newDeviceId: s.deviceId, newFacing: s.facingMode, newTrackId: track?.id,
+          })
+          // Compare track IDs — not deviceIds. Track IDs are always unique per
+          // getUserMedia call, so a different ID means we genuinely got a new camera.
+          if (track && track.id !== originalTrackId && s.facingMode !== originalFacing) {
             newTrack = track
           } else {
-            // Same device came back — facingMode didn't change anything. Drop it.
             track?.stop()
+            console.warn('[voice] switchCamera: facingMode returned same camera')
           }
         } catch (e) {
-          console.warn('[voice] switchCamera: facingMode attempt threw', e)
+          console.warn('[voice] switchCamera: facingMode getUserMedia failed', e)
         }
       }
 
-      // Attempt 2: deviceId cycle — desktop multi-webcam, or mobile fallback
+      // --- Strategy 2: enumerateDevices cycle (desktop; mobile fallback) ---
       if (!newTrack) {
         const devices = await navigator.mediaDevices.enumerateDevices()
         const videoInputs = devices.filter((d) => d.kind === 'videoinput')
-        console.log('[voice] switchCamera: enumerateDevices gave', videoInputs.length, 'video inputs')
-        if (videoInputs.length < 2) return
+        console.log('[voice] switchCamera: deviceId fallback, count =', videoInputs.length)
 
-        const currentIndex = videoInputs.findIndex((d) => d.deviceId === currentDeviceId)
-        console.log('[voice] switchCamera: currentIndex =', currentIndex)
-
-        // Try every other device in order until one returns a DIFFERENT deviceId.
-        // Handles the mobile case where `currentDeviceId` didn't match any entry.
-        for (let offset = 1; offset < videoInputs.length; offset++) {
-          const candidateIndex = currentIndex === -1 ? offset - 1 : (currentIndex + offset) % videoInputs.length
-          const candidate = videoInputs[candidateIndex]
-          if (!candidate || candidate.deviceId === currentDeviceId) continue
+        for (const candidate of videoInputs) {
+          // Skip only if we can positively identify it as the current device.
+          // If originalDeviceId is empty (some Android browsers), try every device —
+          // the track-ID check below will reject the current camera.
+          if (originalDeviceId && candidate.deviceId === originalDeviceId) continue
           try {
             const stream = await navigator.mediaDevices.getUserMedia({
               video: { deviceId: { exact: candidate.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
             })
             const track = stream.getVideoTracks()[0]
-            const newDeviceId = track?.getSettings?.().deviceId || ''
-            console.log('[voice] switchCamera: deviceId', candidate.deviceId, '→ got', newDeviceId)
-            if (track && newDeviceId !== currentDeviceId) {
+            const s = track?.getSettings?.() ?? {}
+            console.log('[voice] switchCamera: deviceId', candidate.deviceId, '→ got', s.deviceId, 'trackId', track?.id)
+            if (track && track.id !== originalTrackId) {
               newTrack = track
               break
             }
+            // Same camera came back — reject it and try the next device.
             track?.stop()
           } catch (e) {
-            console.warn('[voice] switchCamera: deviceId', candidate.deviceId, 'failed, trying next')
+            console.warn('[voice] switchCamera: deviceId', candidate.deviceId, 'failed', e)
           }
         }
       }
 
+      // --- Restore original camera on failure ---
       if (!newTrack) {
-        console.warn('[voice] switchCamera: could not obtain a new video track')
+        console.warn('[voice] switchCamera: no new track — restoring original camera')
+        try {
+          const restoreConstraints: MediaStreamConstraints = {
+            video: originalDeviceId
+              ? { deviceId: { ideal: originalDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+              : originalFacing
+                ? { facingMode: { ideal: originalFacing }, width: { ideal: 1280 }, height: { ideal: 720 } }
+                : true,
+          }
+          const restoreStream = await navigator.mediaDevices.getUserMedia(restoreConstraints)
+          const restoreTrack = restoreStream.getVideoTracks()[0]
+          if (restoreTrack) {
+            await sender.replaceTrack(restoreTrack).catch(() => {})
+            const restored = new MediaStream()
+            audioTracks.forEach((t) => restored.addTrack(t))
+            restored.addTrack(restoreTrack)
+            localStreamRef.value = restored
+          }
+        } catch (e) {
+          console.error('[voice] switchCamera: restore failed', e)
+        }
         return
       }
 
-      // Swap the track on the sender first (no black frame), then rebuild local stream.
-      const sender = currentCall.peerConnection.getSenders().find((s) => s.track?.kind === 'video')
-      if (sender) {
-        await sender.replaceTrack(newTrack)
-      } else {
-        console.warn('[voice] switchCamera: no video sender — adding via addTrack')
-        currentCall.peerConnection.addTrack(newTrack, localStreamRef.value)
-      }
-
-      const audioTracks = localStreamRef.value.getAudioTracks()
-      localStreamRef.value.getVideoTracks().forEach((t) => t.stop())
-
+      // --- Success: attach new track ---
+      await sender.replaceTrack(newTrack)
       const newStream = new MediaStream()
       audioTracks.forEach((t) => newStream.addTrack(t))
       newStream.addTrack(newTrack)
       localStreamRef.value = newStream
-
-      console.log('[voice] switchCamera: success, new deviceId =', newTrack.getSettings?.().deviceId)
+      console.log('[voice] switchCamera: success, newTrackId =', newTrack.id)
     } catch (e: any) {
       console.error('[voice] switchCamera failed', e)
     } finally {
