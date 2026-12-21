@@ -27,6 +27,7 @@ let ringTimer: ReturnType<typeof setTimeout> | undefined
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let pendingCallId = 0
 let pendingSpeakerId: string | null = null
+let switchingCamera = false
 
 // MediaStream can't go through useState — Vue's deep proxy would break its
 // methods. shallowRef at module scope is shared across components AND doesn't
@@ -70,6 +71,7 @@ export const useVoiceCall = () => {
   const minimized = useState<boolean>('voice-minimized', () => false)
   const isVideo = useState<boolean>('voice-is-video', () => false)
   const cameraOn = useState<boolean>('voice-camera-on', () => false)
+  const canSwitchCamera = useState<boolean>('voice-can-switch-camera', () => false)
 
   const { user } = useAuth()
   const api = useApi()
@@ -147,6 +149,7 @@ export const useVoiceCall = () => {
     minimized.value = false
     isVideo.value = false
     cameraOn.value = false
+    canSwitchCamera.value = false
     remoteStreamRef.value = null
 
     if (remoteAudio) {
@@ -324,6 +327,7 @@ export const useVoiceCall = () => {
       localStreamRef.value = stream
       const used = stream.getAudioTracks()[0]?.getSettings?.().deviceId
       if (used) currentMicId.value = used
+      if (video) await refreshCameraCount()
       return stream
     } catch (e: any) {
       if (e?.name === 'NotAllowedError') {
@@ -507,6 +511,7 @@ export const useVoiceCall = () => {
 
         localStreamRef.value.addTrack(track)
         cameraOn.value = true
+        await refreshCameraCount()
       } catch (e: any) {
         console.error('[voice] could not get camera', e)
       }
@@ -612,6 +617,7 @@ export const useVoiceCall = () => {
 
       isVideo.value = true
       cameraOn.value = true
+      await refreshCameraCount()
 
       if (remotePeerId.value) {
         getSocket()?.emit('call:signal', { to: remotePeerId.value, type: 'switch-video' })
@@ -632,13 +638,71 @@ export const useVoiceCall = () => {
     }
   }
 
+  async function refreshCameraCount() {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      canSwitchCamera.value = devices.filter((d) => d.kind === 'videoinput').length > 1
+    } catch {
+      canSwitchCamera.value = false
+    }
+  }
+
+  async function switchCamera() {
+    if (switchingCamera) return
+    if (status.value !== 'active' || !isVideo.value) return
+    if (!currentCall?.peerConnection || !localStreamRef.value) return
+
+    switchingCamera = true
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput')
+      if (videoInputs.length < 2) return
+
+      const currentTrack = localStreamRef.value.getVideoTracks()[0]
+      const currentDeviceId = currentTrack?.getSettings?.().deviceId
+      const currentIndex = videoInputs.findIndex((d) => d.deviceId === currentDeviceId)
+      const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % videoInputs.length
+      const nextDevice = videoInputs[nextIndex]
+      if (!nextDevice) return
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: nextDevice.deviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      })
+      const newTrack = stream.getVideoTracks()[0]
+      if (!newTrack) return
+
+      // Swap on the sender FIRST (so there's never a black frame), then stop the
+      // old track and rebuild the local stream.
+      const sender = currentCall.peerConnection
+        .getSenders()
+        .find((s) => s.track?.kind === 'video')
+      if (sender) await sender.replaceTrack(newTrack)
+
+      const audioTracks = localStreamRef.value.getAudioTracks()
+      localStreamRef.value.getVideoTracks().forEach((t) => t.stop())
+
+      const newStream = new MediaStream()
+      audioTracks.forEach((t) => newStream.addTrack(t))
+      newStream.addTrack(newTrack)
+      localStreamRef.value = newStream
+    } catch (e: any) {
+      console.error('[voice] switchCamera failed', e)
+    } finally {
+      switchingCamera = false
+    }
+  }
+
   return {
     status, incoming, error, remotePeerId, muted, startedAt,
     currentMicId, currentSpeakerId, lastAttemptedPeerId, minimized,
-    isVideo, cameraOn,
+    isVideo, cameraOn, canSwitchCamera,
     localStream: localStreamRef, remoteStream: remoteStreamRef,
     startCall, answerCall, rejectCall, hangUp, toggleMute, toggleCamera, callAgain,
-    switchToVideo, switchToAudio,
+    switchToVideo, switchToAudio, switchCamera,
     switchMic, setSpeaker, minimize, maximize, bindRemoteVideo,
     ensureRegistered, destroy,
   }

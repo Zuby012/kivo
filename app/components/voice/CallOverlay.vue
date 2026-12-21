@@ -1,10 +1,10 @@
 <script setup lang="ts">
 const {
   status, incoming, remotePeerId, muted, startedAt, error,
-  lastAttemptedPeerId, isVideo, cameraOn,
+  lastAttemptedPeerId, isVideo, cameraOn, canSwitchCamera,
   localStream, remoteStream,
   answerCall, rejectCall, hangUp, toggleMute, toggleCamera, callAgain,
-  switchToVideo, switchToAudio,
+  switchToVideo, switchToAudio, switchCamera,
   minimized, minimize, maximize, bindRemoteVideo,
 } = useVoiceCall()
 
@@ -208,15 +208,27 @@ const fullOverlayClass = computed(() => {
         </div>
       </div>
 
-      <video
-        ref="localVideoEl"
-        autoplay
-        playsinline
-        class="absolute bottom-32 right-4 z-10 h-40 w-32 rounded-xl bg-black object-cover
-               shadow-raised ring-2 ring-white/20 transition-opacity
-               lg:bottom-36 lg:right-6 lg:h-56 lg:w-44"
-        :class="!cameraOn && 'opacity-0'"
-      />
+      <div class="absolute bottom-32 right-4 z-10 lg:bottom-36 lg:right-6">
+        <video
+          ref="localVideoEl"
+          autoplay
+          playsinline
+          muted
+          class="h-40 w-32 rounded-xl bg-black object-cover shadow-raised ring-2 ring-white/20
+                transition-opacity lg:h-56 lg:w-44"
+          :class="!cameraOn && 'opacity-0'"
+        />
+        <button
+          v-if="canSwitchCamera && status === 'active' && cameraOn"
+          type="button"
+          aria-label="Switch camera"
+          class="absolute left-2 top-2 grid h-8 w-8 place-items-center rounded-full
+                bg-black/60 text-white backdrop-blur transition hover:bg-black/80"
+          @click="switchCamera"
+        >
+          <Icon name="lucide:switch-camera" class="h-4 w-4" />
+        </button>
+      </div>
 
       <div class="absolute inset-x-0 bottom-0 z-10 flex justify-center gap-4 pb-[max(2rem,env(safe-area-inset-bottom))]">
         <template v-if="status === 'ringing'">
