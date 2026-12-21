@@ -1,4 +1,4 @@
-export type CallSignal = 'cancel' | 'reject' | 'end'
+export type CallSignal = 'cancel' | 'reject' | 'end' | 'switch-video' | 'switch-audio'
 type Handler = (signal: CallSignal, fromPeerId: string) => void
 
 const handlers = new Set<Handler>()

@@ -4,6 +4,7 @@ const {
   lastAttemptedPeerId, isVideo, cameraOn,
   localStream, remoteStream,
   answerCall, rejectCall, hangUp, toggleMute, toggleCamera, callAgain,
+  switchToVideo, switchToAudio,
   minimized, minimize, maximize, bindRemoteVideo,
 } = useVoiceCall()
 
@@ -195,6 +196,7 @@ const fullOverlayClass = computed(() => {
         ref="remoteVideoEl"
         autoplay
         playsinline
+        muted
         class="absolute inset-0 h-full w-full bg-black object-cover"
       />
       <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/40" />
@@ -210,7 +212,6 @@ const fullOverlayClass = computed(() => {
         ref="localVideoEl"
         autoplay
         playsinline
-        muted
         class="absolute bottom-32 right-4 z-10 h-40 w-32 rounded-xl bg-black object-cover
                shadow-raised ring-2 ring-white/20 transition-opacity
                lg:bottom-36 lg:right-6 lg:h-56 lg:w-44"
@@ -242,6 +243,14 @@ const fullOverlayClass = computed(() => {
             @click="toggleCamera"
           >
             <Icon :name="cameraOn ? 'lucide:video' : 'lucide:video-off'" class="h-6 w-6" />
+          </button>
+          <button
+            v-if="status === 'active'"
+            class="btn-secondary h-16 w-16 rounded-full"
+            aria-label="Switch to audio call"
+            @click="switchToAudio"
+          >
+            <Icon name="lucide:phone" class="h-6 w-6" />
           </button>
           <button
             v-if="status === 'active'"
@@ -282,6 +291,14 @@ const fullOverlayClass = computed(() => {
             @click="toggleMute"
           >
             <Icon :name="muted ? 'lucide:mic-off' : 'lucide:mic'" class="h-6 w-6" />
+          </button>
+          <button
+            v-if="status === 'active'"
+            class="btn-secondary h-16 w-16 rounded-full"
+            aria-label="Switch to video call"
+            @click="switchToVideo"
+          >
+            <Icon name="lucide:video" class="h-6 w-6" />
           </button>
           <button
             v-if="status === 'active'"

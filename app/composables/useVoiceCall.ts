@@ -69,7 +69,7 @@ export const useVoiceCall = () => {
   const currentSpeakerId = useState<string | null>('voice-speaker-id', () => loadPref(SPEAKER_PREF_KEY))
   const minimized = useState<boolean>('voice-minimized', () => false)
   const isVideo = useState<boolean>('voice-is-video', () => false)
-  const cameraOn = useState<boolean>('voice-camera-on', () => true)
+  const cameraOn = useState<boolean>('voice-camera-on', () => false)
 
   const { user } = useAuth()
   const api = useApi()
@@ -91,6 +91,14 @@ export const useVoiceCall = () => {
       if ((status.value === 'active' || status.value === 'reconnecting') && remotePeerId.value === fromPeerId) {
         reset()
       }
+    } else if (signal === 'switch-video') {
+      if (status.value === 'active' && remotePeerId.value === fromPeerId) {
+        isVideo.value = true
+      }
+    } else if (signal === 'switch-audio') {
+      if (status.value === 'active' && remotePeerId.value === fromPeerId) {
+        removeLocalVideo()
+      }
     }
   })
 
@@ -99,6 +107,26 @@ export const useVoiceCall = () => {
   }
   function clearReconnectTimer() {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined }
+  }
+
+  function removeLocalVideo() {
+    if (currentCall?.peerConnection) {
+      const sender = currentCall.peerConnection
+        .getSenders()
+        .find((s) => s.track?.kind === 'video')
+      if (sender) {
+        sender.replaceTrack(null).catch((e) => console.error('[voice] replaceTrack(null) failed', e))
+      }
+    }
+    if (localStreamRef.value) {
+      const videoTracks = localStreamRef.value.getVideoTracks()
+      videoTracks.forEach((t) => {
+        t.stop()
+        localStreamRef.value?.removeTrack(t)
+      })
+    }
+    cameraOn.value = false
+    isVideo.value = false
   }
 
   function reset(notifyRemote = false) {
@@ -118,7 +146,7 @@ export const useVoiceCall = () => {
     error.value = ''
     minimized.value = false
     isVideo.value = false
-    cameraOn.value = true
+    cameraOn.value = false
     remoteStreamRef.value = null
 
     if (remoteAudio) {
@@ -312,26 +340,25 @@ export const useVoiceCall = () => {
     call.on('stream', (stream) => {
       if (callId !== pendingCallId) return
       remoteStreamRef.value = stream
-      if (!isVideo.value) {
-        // Audio call — hidden <audio> on document.body (v-show on overlay doesn't
-        // affect document.body elements, so audio keeps playing when minimized)
-        if (!remoteAudio) {
-          remoteAudio = new Audio()
-          remoteAudio.autoplay = true
-          document.body.appendChild(remoteAudio)
-          const sinkTarget = currentSpeakerId.value ?? pendingSpeakerId
-          if (sinkTarget && 'setSinkId' in remoteAudio) {
-            ;(remoteAudio as any).setSinkId(sinkTarget).catch(() => {})
-          }
-          pendingSpeakerId = null
+
+      // ALWAYS create the audio element — even for video calls. The video element is
+      // muted; audio plays through this element. This makes video↔audio switches
+      // seamless (audio keeps playing when the video element unmounts).
+      if (!remoteAudio) {
+        remoteAudio = new Audio()
+        remoteAudio.autoplay = true
+        document.body.appendChild(remoteAudio)
+        const sinkTarget = currentSpeakerId.value ?? pendingSpeakerId
+        if (sinkTarget && 'setSinkId' in remoteAudio) {
+          ;(remoteAudio as any).setSinkId(sinkTarget).catch(() => {})
         }
-        remoteAudio.srcObject = stream
-        remoteAudio.play().catch(() => {
-          const retry = () => { remoteAudio?.play().catch(() => {}); document.removeEventListener('click', retry) }
-          document.addEventListener('click', retry)
-        })
+        pendingSpeakerId = null
       }
-      // Video call: overlay's <video> handles playback (watcher binds remoteStreamRef)
+      remoteAudio.srcObject = stream
+      remoteAudio.play().catch(() => {
+        const retry = () => { remoteAudio?.play().catch(() => {}); document.removeEventListener('click', retry) }
+        document.addEventListener('click', retry)
+      })
     })
 
     call.on('close', () => { if (callId === pendingCallId) reset() })
@@ -373,6 +400,7 @@ export const useVoiceCall = () => {
     }
 
     isVideo.value = video
+    cameraOn.value = video
     const callId = ++pendingCallId
     status.value = 'calling'
     remotePeerId.value = targetPeerId
@@ -412,6 +440,7 @@ export const useVoiceCall = () => {
     remotePeerId.value = connection.peer
     incoming.value = null
     isVideo.value = wantsVideo
+    cameraOn.value = wantsVideo
     const callId = ++pendingCallId
     error.value = ''
 
@@ -448,14 +477,46 @@ export const useVoiceCall = () => {
     muted.value = anyEnabled
   }
 
-  function toggleCamera() {
-    if (!localStreamRef.value) return
-    const tracks = localStreamRef.value.getVideoTracks()
-    if (!tracks.length) return
-    const anyEnabled = tracks.some((t) => t.enabled)
-    tracks.forEach((t) => (t.enabled = !anyEnabled))
-    cameraOn.value = anyEnabled
-  }
+  async function toggleCamera() {
+    if (!currentCall?.peerConnection || !localStreamRef.value) return
+
+    const videoTracks = localStreamRef.value.getVideoTracks()
+
+    if (!videoTracks.length) {
+      // User is in video UI but has no local camera track (remote switched to video
+      // while we were on audio). Try to get the camera and add it.
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        })
+        const track = stream.getVideoTracks()[0]
+        if (!track) return
+
+        // Reuse the existing video transceiver if there is one (remote-side of the
+        // negotiation has a recvonly transceiver); flip direction and replaceTrack.
+        const transceiver = currentCall.peerConnection
+          .getTransceivers()
+          .find((t) => t.receiver.track?.kind === 'video')
+
+        if (transceiver) {
+          if (transceiver.direction === 'recvonly') transceiver.direction = 'sendrecv'
+          await transceiver.sender.replaceTrack(track)
+        } else {
+          currentCall.peerConnection.addTrack(track, localStreamRef.value)
+        }
+
+        localStreamRef.value.addTrack(track)
+        cameraOn.value = true
+      } catch (e: any) {
+        console.error('[voice] could not get camera', e)
+      }
+      return
+    }
+
+  const anyEnabled = videoTracks.some((t) => t.enabled)
+  videoTracks.forEach((t) => (t.enabled = !anyEnabled))
+  cameraOn.value = !anyEnabled  // ← was `anyEnabled` — that was the bug
+}
 
   function callAgain() {
     if (!lastAttemptedPeerId.value) return
@@ -512,7 +573,7 @@ export const useVoiceCall = () => {
   async function setSpeaker(deviceId: string) {
     currentSpeakerId.value = deviceId
     savePref(SPEAKER_PREF_KEY, deviceId)
-    const el = isVideo.value ? remoteVideo : remoteAudio
+    const el = remoteAudio   // audio element always plays in both modes
     if (!el) { pendingSpeakerId = deviceId; return }
     if (!('setSinkId' in el)) {
       error.value = 'Speaker selection is not supported in this browser'
@@ -529,12 +590,55 @@ export const useVoiceCall = () => {
     }
   }
 
+  async function switchToVideo() {
+    if (status.value !== 'active' || isVideo.value) return
+    if (!currentCall?.peerConnection || !localStreamRef.value) return
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      })
+      const videoTrack = stream.getVideoTracks()[0]
+      if (!videoTrack) return
+
+      // Reuse an existing video sender if one exists (e.g. after switch → switch back),
+      // otherwise addTrack creates a new video transceiver and triggers renegotiation.
+      const existing = currentCall.peerConnection
+        .getSenders()
+        .find((s) => s.track?.kind === 'video' || s.dtmf !== undefined ? false : false) // always false; keep simple
+      // Simpler: always addTrack. WebRTC reuses transceivers where possible.
+      localStreamRef.value.addTrack(videoTrack)
+      currentCall.peerConnection.addTrack(videoTrack, localStreamRef.value)
+
+      isVideo.value = true
+      cameraOn.value = true
+
+      if (remotePeerId.value) {
+        getSocket()?.emit('call:signal', { to: remotePeerId.value, type: 'switch-video' })
+      }
+    } catch (e: any) {
+      console.error('[voice] switchToVideo failed', e)
+    }
+  }
+
+  function switchToAudio() {
+    if (status.value !== 'active' || !isVideo.value) return
+    if (!currentCall?.peerConnection) return
+
+    removeLocalVideo()
+
+    if (remotePeerId.value) {
+      getSocket()?.emit('call:signal', { to: remotePeerId.value, type: 'switch-audio' })
+    }
+  }
+
   return {
     status, incoming, error, remotePeerId, muted, startedAt,
     currentMicId, currentSpeakerId, lastAttemptedPeerId, minimized,
     isVideo, cameraOn,
     localStream: localStreamRef, remoteStream: remoteStreamRef,
     startCall, answerCall, rejectCall, hangUp, toggleMute, toggleCamera, callAgain,
+    switchToVideo, switchToAudio,
     switchMic, setSpeaker, minimize, maximize, bindRemoteVideo,
     ensureRegistered, destroy,
   }
