@@ -16,6 +16,7 @@ const emit = defineEmits<{
   back: []
   retry: []
   send: [text: string]
+  'send-voice': [payload: { blob: Blob; durationMs: number }]
   'retry-message': [message: Message]
   'typing-start': []
   'typing-stop': []
@@ -169,6 +170,7 @@ function callVideo() {
       <ChatComposer
         :disabled="!canSend"
         @send="emit('send', $event)"
+        @send-voice="emit('send-voice', $event)"
         @typing-start="emit('typing-start')"
         @typing-stop="emit('typing-stop')"
       />

@@ -1,4 +1,5 @@
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
+import { putVoiceBlob, getVoiceBlob } from '~/utils/voiceNoteDb'
 import { getDb } from '~/utils/localdb'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
@@ -48,7 +49,7 @@ export const useChatStore = () => {
     if (!id) return
     const { sql } = await database()
     const rows = (await sql`
-      SELECT id, chat_id, sender_id, body, image_url, status, created_at
+      SELECT id, chat_id, sender_id, body, image_url, audio_mime, audio_duration_ms, status, created_at
       FROM messages
       WHERE chat_id = ${id}
       ORDER BY created_at ASC
@@ -131,8 +132,8 @@ export const useChatStore = () => {
     // INSERT OR IGNORE + RETURNING: rows.length > 0 means we actually inserted.
     // This makes dedup atomic — no SELECT-then-INSERT race with socket deliveries.
     const inserted = await sql`
-      INSERT OR IGNORE INTO messages (id, chat_id, sender_id, body, image_url, status, created_at)
-      VALUES (${m.id}, ${chatId}, ${m.sender_id}, ${m.body}, ${m.image_url ?? null}, ${m.status}, ${m.created_at})
+      INSERT OR IGNORE INTO messages (id, chat_id, sender_id, body, image_url, audio_mime, audio_duration_ms, status, created_at)
+      VALUES (${m.id}, ${chatId}, ${m.sender_id}, ${m.body}, ${m.image_url ?? null}, ${m.audio_mime ?? null}, ${m.audio_duration_ms ?? null}, ${m.status}, ${m.created_at})
       RETURNING id
     `
     if (!inserted.length) return false // duplicate; do not touch the chat row
@@ -141,7 +142,9 @@ export const useChatStore = () => {
     // overwrite a newer preview that a socket delivery already wrote.
     await sql`
       UPDATE chats
-      SET last_message = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at} THEN ${m.body || 'Photo'} ELSE last_message END,
+      SET last_message = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at}
+            THEN ${m.body || (m.audio_mime ? '🎤 Voice message' : 'Photo')}
+            ELSE last_message END,
           last_message_at = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at} THEN ${m.created_at} ELSE last_message_at END,
           unread_count = unread_count + ${unreadIncrement}
       WHERE id = ${chatId}
@@ -169,6 +172,29 @@ export const useChatStore = () => {
     return message
   }
 
+  async function addOutgoingVoice(
+    chatId: string,
+    blob: Blob,
+    mime: string,
+    durationMs: number,
+  ): Promise<Message> {
+    if (!user.value) throw new Error('Not signed in')
+    const message: Message = {
+      id: crypto.randomUUID(),
+      chat_id: chatId,
+      sender_id: user.value.id,
+      body: '',
+      image_url: null,
+      audio_mime: mime,
+      audio_duration_ms: durationMs,
+      status: 'sending',
+      created_at: new Date().toISOString(),
+    }
+    await putVoiceBlob(message.id, blob)
+    await saveMessage(chatId, message, 0)
+    return message
+  }
+
   async function receive(
     m: IncomingMessage,
     opts: { refresh?: boolean } = {},
@@ -186,6 +212,37 @@ export const useChatStore = () => {
         sender_id: m.sender_id,
         body: m.body,
         image_url: m.image_url ?? null,
+        status: isMine ? 'sent' : 'received',
+        created_at: m.created_at,
+      },
+      unreadDelta,
+      opts,
+    )
+    return { chatId, wasOpen }
+  }
+
+  async function receiveVoice(
+    m: IncomingVoice,
+    opts: { refresh?: boolean } = {},
+  ): Promise<{ chatId: string; wasOpen: boolean }> {
+    const chatId = await findOrCreateChat(m.kind, m.chat, m.chat_name, m.chat_image)
+    const isMine = !!user.value && String(m.sender_id) === String(user.value.id)
+    const wasOpen = openChatId.value === chatId
+    const unreadDelta = isMine || wasOpen ? 0 : 1
+
+    const blob = m.data instanceof Blob ? m.data : new Blob([m.data], { type: m.mime })
+    await putVoiceBlob(m.id, blob)
+
+    await saveMessage(
+      chatId,
+      {
+        id: m.id,
+        chat_id: chatId,
+        sender_id: m.sender_id,
+        body: '',
+        image_url: null,
+        audio_mime: m.mime,
+        audio_duration_ms: m.duration_ms,
         status: isMine ? 'sent' : 'received',
         created_at: m.created_at,
       },
@@ -327,11 +384,18 @@ export const useChatStore = () => {
   async function pendingOutgoing() {
     const { sql } = await database()
     return (await sql`
-      SELECT m.id, m.body, c.kind, c.remote_id
+      SELECT m.id, m.body, m.audio_mime, m.audio_duration_ms, c.kind, c.remote_id
       FROM messages m JOIN chats c ON c.id = m.chat_id
       WHERE m.status = 'sending'
       ORDER BY m.created_at ASC
-    `) as { id: string; body: string; kind: 'direct' | 'group'; remote_id: string }[]
+    `) as {
+      id: string
+      body: string
+      audio_mime: string | null
+      audio_duration_ms: number | null
+      kind: 'direct' | 'group'
+      remote_id: string
+    }[]
   }
 
   async function pendingDeliveredIds(): Promise<string[]> {
@@ -385,7 +449,7 @@ export const useChatStore = () => {
 
   return {
     chats, status, messages, messagesStatus,
-    load, openChat, createDirectChat, receive, getOpenChatId, addOutgoing, setStatus, pendingOutgoing, reset,
+    load, openChat, createDirectChat, receive, receiveVoice, getOpenChatId, addOutgoing, addOutgoingVoice, setStatus, pendingOutgoing, reset,
     syncMessages,
     pendingDeliveredIds, markDelivered, pendingViewedIds, markViewed, directContactIds,
   }

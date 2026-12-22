@@ -43,7 +43,14 @@ const statusLabel = computed(() => {
         loading="lazy"
         class="mb-2 max-h-64 w-full rounded-xl object-cover"
       />
-      <p v-if="message.body" class="whitespace-pre-wrap break-words">{{ message.body }}</p>
+      <ChatVoiceNotePlayer
+        v-if="message.audio_mime"
+        :message-id="message.id"
+        :duration-ms="message.audio_duration_ms ?? 0"
+        :mine="mine"
+        class="min-w-[200px] lg:min-w-[260px]"
+      />
+      <p v-else-if="message.body" class="whitespace-pre-wrap break-words">{{ message.body }}</p>
 
       <div
         class="mt-1 flex items-center justify-end gap-2 text-[11px]"

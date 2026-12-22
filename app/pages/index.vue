@@ -98,6 +98,15 @@ async function onSend(text: string) {
   }
 }
 
+async function onSendVoice(payload: { blob: Blob; durationMs: number }) {
+  if (!activeChat.value) return
+  try {
+    await messenger.sendVoice(activeChat.value, payload.blob, payload.durationMs)
+  } catch (e) {
+    console.error('[voice-note] send failed', e)
+  }
+}
+
 function onTypingStart() {
   if (activeChat.value) messenger.sendTyping(activeChat.value)
 }
@@ -167,6 +176,7 @@ function startNewChat() {
           @back="mobileOpen = false"
           @retry="store.openChat(visibleChatId)"
           @send="onSend"
+          @send-voice="onSendVoice"
           @retry-message="messenger.retry($event)"
           :typing="activeChatTyping"
           @typing-start="onTypingStart"

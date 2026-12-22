@@ -36,9 +36,11 @@ async function openDb(userId: string): Promise<SQLocal> {
     sql`CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
       chat_id TEXT NOT NULL,
-      sender_id INTEGER NOT NULL,
+      sender_id TEXT NOT NULL,
       body TEXT NOT NULL,
       image_url TEXT,
+      audio_mime TEXT,
+      audio_duration_ms INTEGER,
       status TEXT NOT NULL,
       created_at TEXT NOT NULL
     )`,
@@ -48,6 +50,14 @@ async function openDb(userId: string): Promise<SQLocal> {
       value TEXT NOT NULL
     )`,
   ]);
+    const cols = (await db.sql`PRAGMA table_info(messages)`) as { name: string }[]
+  if (!cols.some((c) => c.name === 'audio_mime')) {
+    await db.sql`ALTER TABLE messages ADD COLUMN audio_mime TEXT`
+  }
+  if (!cols.some((c) => c.name === 'audio_duration_ms')) {
+    await db.sql`ALTER TABLE messages ADD COLUMN audio_duration_ms INTEGER`
+  }
+  
   await migrateSenderIdToText(db)
 
   return db;

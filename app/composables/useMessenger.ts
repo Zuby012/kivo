@@ -4,6 +4,7 @@ import { useChatStore } from './useChatStore';
 import { useTyping } from './useTyping';
 import { usePresence } from './usePresence';
 import { emitCallSignal } from '~/utils/callSignals'
+import { getVoiceBlob } from '~/utils/voiceNoteDb'
 
 type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
 type Target = { kind: 'direct' | 'group'; remote_id: string }
@@ -82,6 +83,20 @@ export const useMessenger = () => {
         await store.markDelivered([m.id])
       }
     })
+
+    socket.on('voice:new', async (payload: IncomingVoice) => {
+      const { chatId, wasOpen } = await store.receiveVoice(payload)
+      if (String(payload.sender_id) === String(user.value?.id)) return
+      if (!socket?.connected) return
+
+      if (wasOpen) {
+        await notifyViewed(chatId)
+      } else {
+        socket.emit('message:delivered', { ids: [payload.id] })
+        await store.markDelivered([payload.id])
+      }
+    })
+
     socket.on('message:status', (payload: { id: string; status: 'delivered' | 'viewed' }) => {
       if (payload?.status === 'delivered' || payload?.status === 'viewed') {
         void store.setStatus(payload.id, payload.status)
@@ -161,7 +176,27 @@ export const useMessenger = () => {
   }
 
   async function flushPending() {
-    for (const m of await store.pendingOutgoing()) deliver(m, m)
+    for (const m of await store.pendingOutgoing()) {
+      if (m.audio_mime) {
+        const blob = await getVoiceBlob(m.id)
+        if (!blob) continue
+        const chat = store.chats.value.find((c) => c.kind === m.kind && c.remote_id === m.remote_id)
+        if (!chat) continue
+        const message = {
+          id: m.id,
+          chat_id: chat.id,
+          sender_id: user.value?.id ?? '',
+          body: '',
+          audio_mime: m.audio_mime,
+          audio_duration_ms: m.audio_duration_ms ?? 0,
+          status: 'sending' as const,
+          created_at: '',
+        }
+        deliverVoice(chat, message, blob)
+      } else {
+        deliver(m, m)
+      }
+    }
   }
 
   async function send(chat: Chat, body: string) {
@@ -204,8 +239,34 @@ export const useMessenger = () => {
     await store.markViewed(ids)
   }
 
+  async function sendVoice(chat: Chat, blob: Blob, durationMs: number) {
+    const mime = blob.type || 'audio/webm'
+    const message = await store.addOutgoingVoice(chat.id, blob, mime, durationMs)
+    deliverVoice(chat, message, blob)
+  }
+
+  function deliverVoice(chat: Chat, message: Message, blob: Blob) {
+    if (!socket?.connected) return
+    socket.timeout(30_000).emit(
+      'voice:send',
+      {
+        id: message.id,
+        to: chat.remote_id,
+        kind: chat.kind,
+        mime: message.audio_mime,
+        duration_ms: message.audio_duration_ms,
+        data: blob,
+      },
+      (err: Error | null, res?: { ok: true; delivered: boolean } | { ok: false; error: string }) => {
+        if (err || !res?.ok) void store.setStatus(message.id, 'failed')
+        else if (res.delivered) void store.setStatus(message.id, 'delivered')
+        else void store.setStatus(message.id, 'sent')
+      },
+    )
+  }
+
   return { 
     connected, 
-    start, stop, send, retry, notifyViewed, sendTyping, stopTyping, notifyOffline, subscribePresence 
+    start, stop, send, retry, notifyViewed, sendTyping, stopTyping, notifyOffline, subscribePresence, sendVoice
   }
 }
