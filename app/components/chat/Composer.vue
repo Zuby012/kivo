@@ -61,9 +61,8 @@ async function onRecordButton() {
 }
 
 async function onSendRecording() {
-  const durationMs = voice.elapsedMs.value
-  const blob = await voice.stop()
-  if (blob) emit('send-voice', { blob, durationMs })
+  const result = await voice.stop()
+  if (result) emit('send-voice', result)
 }
 
 function onCancelRecording() {
@@ -76,11 +75,11 @@ watch(
   () => {},
 ) // noop import so the composable ref is used
 watch(
-  () => voice.recording.value,
-  (r) => {
-    if (r) return
-    const b = voice.consumeAutoStopped()
-    if (b) emit('send-voice', { blob: b, durationMs: 60_000 })
+  () => voice.autoStopped.value,
+  (val) => {
+    if (!val) return
+    const consumed = voice.consumeAutoStopped()
+    if (consumed) emit('send-voice', consumed)
   },
 )
 
@@ -91,6 +90,23 @@ const formattedDuration = computed(() => {
 </script>
 
 <template>
+  <div
+    v-if="voice.error.value"
+    role="alert"
+    class="mx-3 mb-2 flex items-center justify-between gap-2 rounded-2xl
+          bg-red-500/15 px-4 py-2.5 text-sm font-medium text-red-200
+          ring-1 ring-red-400/30"
+  >
+    <span>{{ voice.error.value }}</span>
+    <button
+      type="button"
+      aria-label="Dismiss"
+      class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-red-500/30 hover:bg-red-500/50"
+      @click="voice.error.value = ''"
+    >
+      <Icon name="lucide:x" class="h-4 w-4" />
+    </button>
+  </div>
   <!-- Recording mode -->
   <form
     v-if="voice.recording.value"

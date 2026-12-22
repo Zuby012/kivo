@@ -20,7 +20,8 @@
     "sqlocal": "^0.18.0",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.46",
-    "vue-router": "^5.5.3"
+    "vue-router": "^5.5.3",
+    "webm-muxer": "^5.1.4"
   },
   "allowScripts": {
     "tailwindcss@4.3.5": true,
@@ -31,7 +32,8 @@
     "@iconify-json/lucide@1.2.165": true,
     "sqlocal@0.18.0": true,
     "socket.io-client@4.8.4": true,
-    "peerjs@1.5.5": true
+    "peerjs@1.5.5": true,
+    "webm-muxer@5.1.4": true
   },
   "devDependencies": {
     "@types/node": "^26.6.11"
