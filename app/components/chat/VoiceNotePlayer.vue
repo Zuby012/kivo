@@ -14,6 +14,11 @@ const ready = ref(false)
 const loading = ref(false)
 const error = ref('')
 const usingFallback = ref(false)
+const progressBarEl = ref<HTMLElement | null>(null)
+const dragging = ref(false)
+let dragPointerId: number | null = null
+let dragRect: DOMRect | null = null
+let positionBeforeDrag = 0
 
 let blobUrl: string | null = null
 
@@ -27,8 +32,10 @@ let fallbackTimer: ReturnType<typeof setInterval> | undefined
 
 const totalDuration = computed(() => Math.max(0, props.durationMs / 1000))
 
+const showPosition = computed(() => playing.value || dragging.value || currentTime.value > 0)
+
 const displayDuration = computed(() => {
-  const t = playing.value ? currentTime.value : totalDuration.value
+  const t = showPosition.value ? currentTime.value : totalDuration.value
   const s = Math.floor(t)
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 })
@@ -78,7 +85,7 @@ function nativeSeek(ratio: number) {
 }
 
 function onNativeTimeUpdate() {
-  if (!audioEl.value) return
+  if (!audioEl.value || dragging.value) return
   currentTime.value = audioEl.value.currentTime
 }
 
@@ -223,23 +230,23 @@ function startFallbackPlayback(fromSeconds: number) {
   fallbackStartOffset = fromSeconds
 
   source.onended = () => {
-    if (sourceNode === source) {
-      playing.value = false
-      currentTime.value = totalDuration.value
-      sourceNode = null
-    }
+    if (sourceNode !== source) return
+    sourceNode = null
+    playing.value = false
+    if (dragging.value) return
+    currentTime.value = totalDuration.value
   }
 
-  source.start(0, fromSeconds)
-  sourceNode = source
-  playing.value = true
+    source.start(0, fromSeconds)
+    sourceNode = source
+    playing.value = true
 
-  if (fallbackTimer) clearInterval(fallbackTimer)
-  fallbackTimer = setInterval(() => {
-    if (!fallbackCtx || !playing.value) return
-    const elapsed = fallbackCtx.currentTime - fallbackStartAt
-    currentTime.value = Math.min(totalDuration.value, fallbackStartOffset + elapsed)
-  }, 100)
+    if (fallbackTimer) clearInterval(fallbackTimer)
+    fallbackTimer = setInterval(() => {
+      if (!fallbackCtx || !playing.value || dragging.value) return
+      const elapsed = fallbackCtx.currentTime - fallbackStartAt
+      currentTime.value = Math.min(totalDuration.value, fallbackStartOffset + elapsed)
+    }, 100)
 }
 
 function pauseFallback() {
@@ -316,17 +323,99 @@ async function toggle() {
   }
 }
 
-function onSeek(e: MouseEvent) {
+function ratioFromEvent(e: PointerEvent | MouseEvent): number {
+  const bar = progressBarEl.value
+  if (!bar) return 0
+  const rect = dragRect ?? bar.getBoundingClientRect()
+  const x = e.clientX - rect.left
+  return Math.max(0, Math.min(1, x / rect.width))
+}
+
+function previewSeek(ratio: number) {
+  currentTime.value = ratio * totalDuration.value
+}
+
+function commitSeek(ratio: number) {
   if (!ready.value || totalDuration.value === 0) return
-  const bar = e.currentTarget as HTMLElement
-  const rect = bar.getBoundingClientRect()
-  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
   const target = ratio * totalDuration.value
-  if (usingFallback.value) seekFallback(target)
-  else nativeSeek(ratio)
+  if (usingFallback.value) {
+    seekFallback(target)
+  } else if (audioEl.value) {
+    nativeSeek(ratio)
+  }
+}
+
+function onPointerDown(e: PointerEvent) {
+  if (!ready.value || totalDuration.value === 0) return
+  const bar = progressBarEl.value
+  if (!bar) return
+
+  e.preventDefault()
+  bar.focus({ preventScroll: true })
+
+  dragging.value = true
+  positionBeforeDrag = currentTime.value
+  dragPointerId = e.pointerId
+  dragRect = bar.getBoundingClientRect()
+  try { bar.setPointerCapture(e.pointerId) } catch {}
+
+  previewSeek(ratioFromEvent(e))
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!dragging.value || e.pointerId !== dragPointerId) return
+  e.preventDefault()
+  previewSeek(ratioFromEvent(e))
+}
+
+function onPointerUp(e: PointerEvent) {
+  if (!dragging.value || e.pointerId !== dragPointerId) return
+  e.preventDefault()
+
+  const ratio = ratioFromEvent(e)
+  commitSeek(ratio)
+
+  if (dragPointerId !== null && progressBarEl.value) {
+    try { progressBarEl.value.releasePointerCapture(dragPointerId) } catch {}
+  }
+  dragging.value = false
+  dragPointerId = null
+  dragRect = null
+}
+
+function onPointerCancel(e: PointerEvent) {
+  if (!dragging.value) return
+  if (dragPointerId !== null && progressBarEl.value) {
+    try { progressBarEl.value.releasePointerCapture(dragPointerId) } catch {}
+  }
+  dragging.value = false
+  dragPointerId = null
+  dragRect = null
+  currentTime.value = positionBeforeDrag
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (!ready.value || totalDuration.value === 0) return
+  const step = totalDuration.value / 20
+  let target = currentTime.value
+  if (e.key === 'ArrowLeft') target = Math.max(0, target - step)
+  else if (e.key === 'ArrowRight') target = Math.min(totalDuration.value, target + step)
+  else if (e.key === 'Home') target = 0
+  else if (e.key === 'End') target = totalDuration.value
+  else return
+  e.preventDefault()
+  currentTime.value = target
+  commitSeek(target / totalDuration.value)
 }
 
 onBeforeUnmount(() => {
+  if (dragPointerId !== null && progressBarEl.value) {
+    try { progressBarEl.value.releasePointerCapture(dragPointerId) } catch {}
+  }
+  dragging.value = false
+  dragPointerId = null
+  dragRect = null
+
   pauseFallback()
   if (fallbackCtx) { fallbackCtx.close().catch(() => {}); fallbackCtx = null }
   fallbackBuffer = null
@@ -359,20 +448,31 @@ onBeforeUnmount(() => {
 
     <div class="min-w-0 flex-1">
       <div
-        class="flex h-2 cursor-pointer items-center rounded-full"
-        :class="mine ? 'bg-white/20' : 'bg-brand-200/20'"
+        ref="progressBarEl"
+        class="flex h-6 cursor-pointer touch-none items-center"
         role="slider"
+        tabindex="0"
         :aria-valuenow="Math.round(progress)"
         aria-valuemin="0"
         aria-valuemax="100"
         :aria-label="`Seek voice note (${displayDuration})`"
-        @click="onSeek"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerCancel"
+        @lostpointercapture="onPointerCancel"
+        @keydown="onKeydown"
       >
         <div
-          class="h-2 rounded-full transition-[width] duration-150"
-          :class="mine ? 'bg-white' : 'bg-brand-400'"
-          :style="{ width: progress + '%' }"
-        />
+          class="flex h-2 w-full items-center rounded-full"
+          :class="mine ? 'bg-white/20' : 'bg-brand-200/20'"
+        >
+          <div
+            class="h-2 rounded-full"
+            :class="[mine ? 'bg-white' : 'bg-brand-400', !dragging && 'transition-[width] duration-150']"
+            :style="{ width: progress + '%' }"
+          />
+        </div>
       </div>
       <p
         v-if="error"
