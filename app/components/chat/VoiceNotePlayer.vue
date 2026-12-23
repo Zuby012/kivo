@@ -18,6 +18,7 @@ const progressBarEl = ref<HTMLElement | null>(null)
 const dragging = ref(false)
 let dragPointerId: number | null = null
 let dragRect: DOMRect | null = null
+let pendingSeekSeconds = 0
 let positionBeforeDrag = 0
 
 let blobUrl: string | null = null
@@ -294,6 +295,11 @@ async function toggle() {
       const nativeOk = await tryNativeLoad(blobUrl)
       if (nativeOk) {
         ready.value = true
+        if (pendingSeekSeconds > 0 && audioEl.value) {
+          audioEl.value.currentTime = pendingSeekSeconds
+          currentTime.value = pendingSeekSeconds
+        }
+        pendingSeekSeconds = 0
         await nativePlay()
         return
       }
@@ -305,7 +311,10 @@ async function toggle() {
         return
       }
       ready.value = true
-      startFallbackPlayback(0)
+      const startFrom = pendingSeekSeconds
+      pendingSeekSeconds = 0
+      if (startFrom > 0) currentTime.value = startFrom
+      startFallbackPlayback(startFrom)
     } catch (e) {
       console.error('[voice-player] load failed', e)
       error.value = 'Could not load voice note'
@@ -336,8 +345,14 @@ function previewSeek(ratio: number) {
 }
 
 function commitSeek(ratio: number) {
-  if (!ready.value || totalDuration.value === 0) return
+  if (totalDuration.value === 0) return
   const target = ratio * totalDuration.value
+  currentTime.value = target
+  if (!ready.value) {
+    // Blob not loaded yet — the position so play() can start from here.
+    pendingSeekSeconds = target
+    return
+  }
   if (usingFallback.value) {
     seekFallback(target)
   } else if (audioEl.value) {
@@ -346,7 +361,7 @@ function commitSeek(ratio: number) {
 }
 
 function onPointerDown(e: PointerEvent) {
-  if (!ready.value || totalDuration.value === 0) return
+  if (totalDuration.value === 0) return
   const bar = progressBarEl.value
   if (!bar) return
 
@@ -395,7 +410,7 @@ function onPointerCancel(e: PointerEvent) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (!ready.value || totalDuration.value === 0) return
+  if (totalDuration.value === 0) return
   const step = totalDuration.value / 20
   let target = currentTime.value
   if (e.key === 'ArrowLeft') target = Math.max(0, target - step)
@@ -415,6 +430,7 @@ onBeforeUnmount(() => {
   dragging.value = false
   dragPointerId = null
   dragRect = null
+  pendingSeekSeconds = 0
 
   pauseFallback()
   if (fallbackCtx) { fallbackCtx.close().catch(() => {}); fallbackCtx = null }
