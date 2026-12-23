@@ -1,37 +1,83 @@
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
-import { putVoiceBlob, getVoiceBlob } from '~/utils/voiceNoteDb'
-import { getDb } from '~/utils/localdb'
+import {
+  getDb, reqToPromise, txPromise,
+  STORE_CHATS, STORE_MESSAGES, STORE_META,
+  type ChatRow, type MessageRow, type MetaRow,
+} from '~/utils/indexeddb'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
+
+interface IncomingVoice {
+  id: string
+  kind: 'direct' | 'group'
+  chat: string
+  chat_name: string
+  chat_image: string | null
+  sender_id: string
+  mime: string
+  duration_ms: number
+  data: ArrayBuffer | Blob
+  created_at: string
+}
 
 export const useChatStore = () => {
   const { user } = useAuth()
   const api = useApi()
+
   const chats = useState<Chat[]>('chats', () => [])
   const status = useState<Status>('chats-status', () => 'idle')
   const openChatId = useState<string | null>('open-chat-id', () => null)
   const messages = useState<Message[]>('open-chat-messages', () => [])
   const messagesStatus = useState<Status>('open-chat-messages-status', () => 'idle')
 
-  function database() {
+  function database(): Promise<IDBDatabase> {
     if (!user.value) throw new Error('Not signed in')
     return getDb(user.value.id)
   }
 
+  function toChat(row: ChatRow): Chat {
+    return {
+      id: row.id,
+      remote_id: row.remote_id,
+      name: row.name,
+      image: row.image,
+      kind: row.kind,
+      last_message: row.last_message,
+      last_message_at: row.last_message_at,
+      unread_count: row.unread_count,
+      last_message_sender_id: row.last_message_sender_id,
+      last_message_status: row.last_message_status as Message['status'] | null,
+    }
+  }
+
+  function toMessage(row: MessageRow): Message {
+    return {
+      id: row.id,
+      chat_id: row.chat_id,
+      sender_id: row.sender_id,
+      body: row.body,
+      image_url: row.image_url,
+      audio_mime: row.audio_mime,
+      audio_duration_ms: row.audio_duration_ms,
+      status: row.status as Message['status'],
+      created_at: row.created_at,
+    }
+  }
+
   // ---------- reading ----------
+
   async function refreshChats() {
-  const { sql } = await database()
-  chats.value = (await sql`
-    SELECT c.id, c.kind, c.remote_id, c.name, c.image, c.last_message, c.last_message_at, c.unread_count,
-           m.sender_id AS last_message_sender_id,
-           m.status    AS last_message_status
-    FROM chats c
-    LEFT JOIN messages m ON m.id = (
-      SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC LIMIT 1
-    )
-    ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
-  `) as Chat[]
-}
+    const db = await database()
+    const tx = db.transaction(STORE_CHATS, 'readonly')
+    const store = tx.objectStore(STORE_CHATS)
+    const rows = (await reqToPromise(store.getAll())) as ChatRow[]
+    rows.sort((a, b) => {
+      const at = a.last_message_at ?? a.created_at
+      const bt = b.last_message_at ?? b.created_at
+      return bt.localeCompare(at)
+    })
+    chats.value = rows.map(toChat)
+  }
 
   async function load() {
     status.value = 'loading'
@@ -47,37 +93,46 @@ export const useChatStore = () => {
   async function refreshMessages() {
     const id = openChatId.value
     if (!id) return
-    const { sql } = await database()
-    const rows = (await sql`
-      SELECT id, chat_id, sender_id, body, image_url, audio_mime, audio_duration_ms, status, created_at
-      FROM messages
-      WHERE chat_id = ${id}
-      ORDER BY created_at ASC
-    `) as Message[]
-    if (openChatId.value === id) messages.value = rows
+    const db = await database()
+    const tx = db.transaction(STORE_MESSAGES, 'readonly')
+    const store = tx.objectStore(STORE_MESSAGES)
+    const idx = store.index('chat_id')
+    const rows = (await reqToPromise(idx.getAll(id))) as MessageRow[]
+    rows.sort((a, b) => a.created_at.localeCompare(b.created_at))
+    if (openChatId.value === id) messages.value = rows.map(toMessage)
   }
 
   async function getLastMessageSyncedAt(): Promise<string | null> {
-    const { sql } = await database()
-    const rows = await sql`SELECT value FROM meta WHERE key = 'lastMessageSyncedAt'`
-    return (rows[0]?.value as string) ?? null
+    const db = await database()
+    const tx = db.transaction(STORE_META, 'readonly')
+    const store = tx.objectStore(STORE_META)
+    const row = (await reqToPromise(store.get('lastMessageSyncedAt'))) as MetaRow | undefined
+    return row?.value ?? null
   }
 
   async function setLastMessageSyncedAt(value: string) {
-    const { sql } = await database()
-    await sql`
-      INSERT INTO meta (key, value) VALUES ('lastMessageSyncedAt', ${value})
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `
+    const db = await database()
+    const tx = db.transaction(STORE_META, 'readwrite')
+    const txDone = txPromise(tx)
+    const store = tx.objectStore(STORE_META)
+    store.put({ key: 'lastMessageSyncedAt', value })
+    await txDone
   }
 
   async function markRead(id: string) {
-    const { sql } = await database()
-    await sql`UPDATE chats SET unread_count = 0 WHERE id = ${id}`
+    const db = await database()
+    const tx = db.transaction(STORE_CHATS, 'readwrite')
+    const txDone = txPromise(tx)
+    const store = tx.objectStore(STORE_CHATS)
+    const chat = (await reqToPromise(store.get(id))) as ChatRow | undefined
+    if (chat && chat.unread_count > 0) {
+      chat.unread_count = 0
+      store.put(chat)
+    }
+    await txDone
     await refreshChats()
   }
 
-  // The chat currently on screen, or null. Its messages are loaded and it counts as read.
   async function openChat(id: string | null) {
     openChatId.value = id
     messages.value = []
@@ -97,58 +152,96 @@ export const useChatStore = () => {
   }
 
   // ---------- writing ----------
+
   async function findOrCreateChat(
     kind: 'direct' | 'group',
     remoteId: string,
     name: string,
     image: string | null,
   ): Promise<string> {
-    const { sql } = await database()
-    await sql`
-      INSERT OR IGNORE INTO chats (id, kind, remote_id, name, image, created_at)
-      VALUES (${crypto.randomUUID()}, ${kind}, ${remoteId}, ${name}, ${image}, ${new Date().toISOString()})
-    `
-    const [row] = await sql`SELECT id FROM chats WHERE kind = ${kind} AND remote_id = ${remoteId}`
-    if (!row) throw new Error('Could not create the chat')
-    return row.id as string
+    const db = await database()
+    const tx = db.transaction(STORE_CHATS, 'readwrite')
+    const txDone = txPromise(tx)
+    const store = tx.objectStore(STORE_CHATS)
+    const idx = store.index('remote_id_kind')
+
+    const existing = (await reqToPromise(idx.get([remoteId, kind]))) as ChatRow | undefined
+    if (existing) {
+      await txDone
+      return existing.id
+    }
+
+    const chat: ChatRow = {
+      id: crypto.randomUUID(),
+      kind,
+      remote_id: remoteId,
+      name,
+      image,
+      last_message: null,
+      last_message_at: null,
+      last_message_sender_id: null,
+      last_message_status: null,
+      last_message_id: null,
+      unread_count: 0,
+      created_at: new Date().toISOString(),
+    }
+    store.put(chat)
+    await txDone
+    return chat.id
   }
 
-  // For the "new chat" screen: start a conversation with a user
   async function createDirectChat(person: { remote_id: string; name: string; image: string | null }) {
     const id = await findOrCreateChat('direct', person.remote_id, person.name, person.image)
     await refreshChats()
     return id
   }
 
-  // Saves a message and updates the chat preview. Returns false if it was already stored.
   async function saveMessage(
     chatId: string,
     m: Message,
     unreadIncrement: number,
     opts: { refresh?: boolean } = {},
-  ) {
-    const { sql } = await database()
+  ): Promise<boolean> {
+    const db = await database()
+    const tx = db.transaction([STORE_MESSAGES, STORE_CHATS], 'readwrite')
+    const txDone = txPromise(tx)
+    const msgStore = tx.objectStore(STORE_MESSAGES)
+    const chatStore = tx.objectStore(STORE_CHATS)
 
-    // INSERT OR IGNORE + RETURNING: rows.length > 0 means we actually inserted.
-    // This makes dedup atomic — no SELECT-then-INSERT race with socket deliveries.
-    const inserted = await sql`
-      INSERT OR IGNORE INTO messages (id, chat_id, sender_id, body, image_url, audio_mime, audio_duration_ms, status, created_at)
-      VALUES (${m.id}, ${chatId}, ${m.sender_id}, ${m.body}, ${m.image_url ?? null}, ${m.audio_mime ?? null}, ${m.audio_duration_ms ?? null}, ${m.status}, ${m.created_at})
-      RETURNING id
-    `
-    if (!inserted.length) return false // duplicate; do not touch the chat row
+    const existing = await reqToPromise(msgStore.get(m.id))
+    if (existing) {
+      await txDone
+      return false
+    }
 
-    // Preview only moves forward: a sync delivering an older message must not
-    // overwrite a newer preview that a socket delivery already wrote.
-    await sql`
-      UPDATE chats
-      SET last_message = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at}
-            THEN ${m.body || (m.audio_mime ? '🎤 Voice message' : 'Photo')}
-            ELSE last_message END,
-          last_message_at = CASE WHEN COALESCE(last_message_at, '') < ${m.created_at} THEN ${m.created_at} ELSE last_message_at END,
-          unread_count = unread_count + ${unreadIncrement}
-      WHERE id = ${chatId}
-    `
+    const row: MessageRow = {
+      id: m.id,
+      chat_id: chatId,
+      sender_id: m.sender_id,
+      body: m.body,
+      image_url: m.image_url ?? null,
+      audio_mime: m.audio_mime ?? null,
+      audio_duration_ms: m.audio_duration_ms ?? null,
+      status: m.status,
+      created_at: m.created_at,
+    }
+    msgStore.put(row)
+
+    const chat = (await reqToPromise(chatStore.get(chatId))) as ChatRow | undefined
+    if (chat) {
+      const isNewer = !chat.last_message_at || chat.last_message_at < m.created_at
+      if (isNewer) {
+        chat.last_message = m.body || (m.audio_mime ? '🎤 Voice message' : 'Photo')
+        chat.last_message_at = m.created_at
+        chat.last_message_sender_id = m.sender_id
+        chat.last_message_status = m.status
+        chat.last_message_id = m.id
+      }
+      chat.unread_count = (chat.unread_count || 0) + unreadIncrement
+      chatStore.put(chat)
+    }
+
+    await txDone
 
     if (opts.refresh !== false) {
       await refreshChats()
@@ -165,6 +258,8 @@ export const useChatStore = () => {
       sender_id: user.value.id,
       body,
       image_url: null,
+      audio_mime: null,
+      audio_duration_ms: null,
       status: 'sending',
       created_at: new Date().toISOString(),
     }
@@ -190,6 +285,7 @@ export const useChatStore = () => {
       status: 'sending',
       created_at: new Date().toISOString(),
     }
+    const { putVoiceBlob } = await import('~/utils/voiceNoteDb')
     await putVoiceBlob(message.id, blob)
     await saveMessage(chatId, message, 0)
     return message
@@ -204,20 +300,18 @@ export const useChatStore = () => {
     const wasOpen = openChatId.value === chatId
     const unreadDelta = isMine || wasOpen ? 0 : 1
 
-    await saveMessage(
-      chatId,
-      {
-        id: m.id,
-        chat_id: chatId,
-        sender_id: m.sender_id,
-        body: m.body,
-        image_url: m.image_url ?? null,
-        status: isMine ? 'sent' : 'received',
-        created_at: m.created_at,
-      },
-      unreadDelta,
-      opts,
-    )
+    await saveMessage(chatId, {
+      id: m.id,
+      chat_id: chatId,
+      sender_id: m.sender_id,
+      body: m.body,
+      image_url: m.image_url ?? null,
+      audio_mime: null,
+      audio_duration_ms: null,
+      status: isMine ? 'sent' : 'received',
+      created_at: m.created_at,
+    }, unreadDelta, opts)
+
     return { chatId, wasOpen }
   }
 
@@ -231,24 +325,21 @@ export const useChatStore = () => {
     const unreadDelta = isMine || wasOpen ? 0 : 1
 
     const blob = m.data instanceof Blob ? m.data : new Blob([m.data], { type: m.mime })
+    const { putVoiceBlob } = await import('~/utils/voiceNoteDb')
     await putVoiceBlob(m.id, blob)
 
-    await saveMessage(
-      chatId,
-      {
-        id: m.id,
-        chat_id: chatId,
-        sender_id: m.sender_id,
-        body: '',
-        image_url: null,
-        audio_mime: m.mime,
-        audio_duration_ms: m.duration_ms,
-        status: isMine ? 'sent' : 'received',
-        created_at: m.created_at,
-      },
-      unreadDelta,
-      opts,
-    )
+    await saveMessage(chatId, {
+      id: m.id,
+      chat_id: chatId,
+      sender_id: m.sender_id,
+      body: '',
+      image_url: null,
+      audio_mime: m.mime,
+      audio_duration_ms: m.duration_ms,
+      status: isMine ? 'sent' : 'received',
+      created_at: m.created_at,
+    }, unreadDelta, opts)
+
     return { chatId, wasOpen }
   }
 
@@ -262,29 +353,49 @@ export const useChatStore = () => {
     createdAt?: string,
     opts: { refresh?: boolean } = {},
   ) {
-    const { sql } = await database()
+    const db = await database()
+    const tx = db.transaction([STORE_MESSAGES, STORE_CHATS], 'readwrite')
+    const txDone = txPromise(tx)
+    const msgStore = tx.objectStore(STORE_MESSAGES)
+    const chatStore = tx.objectStore(STORE_CHATS)
+
+    const msg = (await reqToPromise(msgStore.get(id))) as MessageRow | undefined
+    if (!msg) {
+      await txDone
+      return
+    }
+
     const progression: Record<string, number> = { sent: 1, delivered: 2, viewed: 3 }
     const newRank = progression[newStatus] ?? 0
     if (newRank > 0) {
-      const rows = (await sql`SELECT status FROM messages WHERE id = ${id}`) as { status: string }[]
-      const current = rows[0]?.status
-      const currentRank = progression[current ?? ''] ?? 0
-      if (newRank < currentRank) return
+      const currentRank = progression[msg.status] ?? 0
+      if (newRank < currentRank) {
+        await txDone
+        return
+      }
     }
-    if (createdAt) {
-      await sql`UPDATE messages SET status = ${newStatus}, created_at = ${createdAt} WHERE id = ${id}`
-    } else {
-      await sql`UPDATE messages SET status = ${newStatus} WHERE id = ${id}`
+
+    msg.status = newStatus
+    if (createdAt) msg.created_at = createdAt
+    msgStore.put(msg)
+
+    const chat = (await reqToPromise(chatStore.get(msg.chat_id))) as ChatRow | undefined
+    if (chat && chat.last_message_id === id) {
+      chat.last_message_status = newStatus
+      chatStore.put(chat)
     }
+
+    await txDone
+
     if (opts.refresh !== false) {
       await refreshChats()
       await refreshMessages()
     }
   }
 
-  // In-flight sync, keyed by user id so concurrent callers (plugin + socket
-  // connect) share one request and a slow sync for user A doesn't block user B.
-  const syncInFlight = new Map<string, Promise<void>>()  
+  // ---------- sync ----------
+
+  const syncInFlight = new Map<string, Promise<void>>()
 
   interface SyncStatusUpdate {
     id: string
@@ -295,19 +406,15 @@ export const useChatStore = () => {
     messages: IncomingMessage[]
     statusUpdates: SyncStatusUpdate[]
   } {
-    // Backwards-compat: old deployments returned a bare array.
     if (Array.isArray(res)) {
       return { messages: res as IncomingMessage[], statusUpdates: [] }
     }
     if (res && typeof res === 'object') {
       const r = res as Record<string, unknown>
-      const messages = Array.isArray(r.messages)
-        ? (r.messages as IncomingMessage[])
-        : []
-      const statusUpdates = Array.isArray(r.status_updates)
-        ? (r.status_updates as SyncStatusUpdate[])
-        : []
-      return { messages, statusUpdates }
+      return {
+        messages: Array.isArray(r.messages) ? (r.messages as IncomingMessage[]) : [],
+        statusUpdates: Array.isArray(r.status_updates) ? (r.status_updates as SyncStatusUpdate[]) : [],
+      }
     }
     console.warn('[sync] unexpected /api/messages response:', res)
     return { messages: [], statusUpdates: [] }
@@ -318,37 +425,27 @@ export const useChatStore = () => {
   async function doSyncMessages() {
     if (!user.value) return
     const since = await getLastMessageSyncedAt()
-    const res = await api<unknown>('/api/messages', {
-      query: since ? { since } : {},
-    })
+    const res = await api<unknown>('/api/messages', { query: since ? { since } : {} })
 
     const { messages: incoming, statusUpdates } = parseSyncResponse(res)
     if (!incoming.length && !statusUpdates.length) return
 
-    // Ascending so the "preview only moves forward" guard ends on the newest.
     const sorted = [...incoming].sort(
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     )
 
-    // Messages first — status updates can only apply to rows that exist.
     for (const m of sorted) {
       await receive(m, { refresh: false })
     }
 
-    // Then advance statuses. Guard inside setStatus prevents regressions if a
-    // message is already viewed locally and the sync's status update is behind.
     for (const su of statusUpdates) {
       if (!VALID_STATUS_UPDATES.has(su.status)) continue
       await setStatus(su.id, su.status, undefined, { refresh: false })
     }
 
-    // One refresh at the end.
     if (sorted.length) await refreshChats()
     if (openChatId.value) await refreshMessages()
 
-    // Cursor = newest created_at we actually received. Status-only syncs don't
-    // advance it (no message time to anchor on). This avoids the clock-skew issue
-    // where client "now()" could be ahead of the server and skip messages.
     if (sorted.length) {
       const last = sorted[sorted.length - 1]!.created_at
       await setLastMessageSyncedAt(last)
@@ -362,12 +459,8 @@ export const useChatStore = () => {
     if (existing) return existing
 
     const promise = doSyncMessages()
-      .catch((e) => {
-        console.error('[sync] /api/messages failed', e)
-      })
-      .finally(() => {
-        syncInFlight.delete(key)
-      })
+      .catch((e) => { console.error('[sync] /api/messages failed', e) })
+      .finally(() => { syncInFlight.delete(key) })
     syncInFlight.set(key, promise)
     return promise
   }
@@ -380,62 +473,96 @@ export const useChatStore = () => {
     return [...ids]
   }
 
-  // Messages saved while offline that still need to be sent
   async function pendingOutgoing() {
-    const { sql } = await database()
-    return (await sql`
-      SELECT m.id, m.body, m.audio_mime, m.audio_duration_ms, c.kind, c.remote_id
-      FROM messages m JOIN chats c ON c.id = m.chat_id
-      WHERE m.status = 'sending'
-      ORDER BY m.created_at ASC
-    `) as {
+    const db = await database()
+    const tx = db.transaction([STORE_MESSAGES, STORE_CHATS], 'readonly')
+    const msgStore = tx.objectStore(STORE_MESSAGES)
+    const chatStore = tx.objectStore(STORE_CHATS)
+
+    const statusIdx = msgStore.index('status')
+    const sending = (await reqToPromise(statusIdx.getAll('sending'))) as MessageRow[]
+    const results: {
       id: string
       body: string
       audio_mime: string | null
       audio_duration_ms: number | null
       kind: 'direct' | 'group'
       remote_id: string
-    }[]
+      created_at: string
+    }[] = []
+
+    for (const m of sending) {
+      const chat = (await reqToPromise(chatStore.get(m.chat_id))) as ChatRow | undefined
+      if (chat) {
+        results.push({
+          id: m.id,
+          body: m.body,
+          audio_mime: m.audio_mime,
+          audio_duration_ms: m.audio_duration_ms,
+          kind: chat.kind,
+          remote_id: chat.remote_id,
+          created_at: m.created_at,
+        })
+      }
+    }
+
+    results.sort((a, b) => a.created_at.localeCompare(b.created_at))
+    return results
   }
 
   async function pendingDeliveredIds(): Promise<string[]> {
     if (!user.value) return []
-    const { sql } = await database()
-    const rows = (await sql`
-      SELECT id FROM messages
-      WHERE sender_id != ${user.value.id}
-        AND status = 'received'
-    `) as { id: string }[]
-    return rows.map((r) => r.id)
+    const db = await database()
+    const tx = db.transaction(STORE_MESSAGES, 'readonly')
+    const store = tx.objectStore(STORE_MESSAGES)
+    const idx = store.index('status')
+    const received = (await reqToPromise(idx.getAll('received'))) as MessageRow[]
+    return received.filter((m) => m.sender_id !== user.value!.id).map((m) => m.id)
   }
 
   async function markDelivered(ids: string[]) {
     if (!ids.length) return
-    const { sql } = await database()
+    const db = await database()
+    const tx = db.transaction(STORE_MESSAGES, 'readwrite')
+    const txDone = txPromise(tx)
+    const store = tx.objectStore(STORE_MESSAGES)
+
     for (const id of ids) {
-      await sql`UPDATE messages SET status = 'delivered' WHERE id = ${id}`
+      const msg = (await reqToPromise(store.get(id))) as MessageRow | undefined
+      if (msg) {
+        msg.status = 'delivered'
+        store.put(msg)
+      }
     }
+    await txDone
     if (openChatId.value) await refreshMessages()
   }
 
   async function pendingViewedIds(chatId: string): Promise<string[]> {
     if (!user.value) return []
-    const { sql } = await database()
-    const rows = (await sql`
-      SELECT id FROM messages
-      WHERE chat_id = ${chatId}
-        AND sender_id != ${user.value.id}
-        AND status != 'viewed'
-    `) as { id: string }[]
-    return rows.map((r) => r.id)
+    const db = await database()
+    const tx = db.transaction(STORE_MESSAGES, 'readonly')
+    const store = tx.objectStore(STORE_MESSAGES)
+    const idx = store.index('chat_id')
+    const all = (await reqToPromise(idx.getAll(chatId))) as MessageRow[]
+    return all.filter((m) => m.sender_id !== user.value!.id && m.status !== 'viewed').map((m) => m.id)
   }
 
   async function markViewed(ids: string[]) {
     if (!ids.length) return
-    const { sql } = await database()
+    const db = await database()
+    const tx = db.transaction(STORE_MESSAGES, 'readwrite')
+    const txDone = txPromise(tx)
+    const store = tx.objectStore(STORE_MESSAGES)
+
     for (const id of ids) {
-      await sql`UPDATE messages SET status = 'viewed' WHERE id = ${id}`
+      const msg = (await reqToPromise(store.get(id))) as MessageRow | undefined
+      if (msg) {
+        msg.status = 'viewed'
+        store.put(msg)
+      }
     }
+    await txDone
     if (openChatId.value) await refreshMessages()
   }
 
@@ -449,7 +576,8 @@ export const useChatStore = () => {
 
   return {
     chats, status, messages, messagesStatus,
-    load, openChat, createDirectChat, receive, receiveVoice, getOpenChatId, addOutgoing, addOutgoingVoice, setStatus, pendingOutgoing, reset,
+    load, openChat, createDirectChat, receive, receiveVoice, getOpenChatId,
+    addOutgoing, addOutgoingVoice, setStatus, pendingOutgoing, reset,
     syncMessages,
     pendingDeliveredIds, markDelivered, pendingViewedIds, markViewed, directContactIds,
   }

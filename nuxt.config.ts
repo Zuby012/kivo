@@ -1,5 +1,4 @@
 import tailwindcss from "@tailwindcss/vite";
-import sqlocal from 'sqlocal/vite'
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -31,15 +30,6 @@ export default defineNuxtConfig({
   vite: {
     plugins: [
       tailwindcss(),
-      sqlocal(),
     ],
-  },
-  routeRules: {
-    '/**': {
-      headers: {
-        'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'require-corp',
-      },
-    },
   },
 })
