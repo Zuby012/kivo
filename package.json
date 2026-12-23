@@ -14,6 +14,7 @@
     "@nuxt/icon": "^2.6.5",
     "@tailwindcss/vite": "^4.3.5",
     "libphonenumber-js": "^1.13.17",
+    "mediabunny": "^1.66.8",
     "nuxt": "^4.7.0",
     "peerjs": "^1.5.5",
     "socket.io-client": "^4.8.4",
@@ -33,7 +34,8 @@
     "sqlocal@0.18.0": true,
     "socket.io-client@4.8.4": true,
     "peerjs@1.5.5": true,
-    "webm-muxer@5.1.4": true
+    "webm-muxer@5.1.4": true,
+    "mediabunny@1.66.8": true
   },
   "devDependencies": {
     "@types/node": "^26.6.11"
