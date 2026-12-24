@@ -1,49 +1,89 @@
 import { isIP } from 'node:net'
 
-export default defineEventHandler((event) => {
+const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+])
+
+function copyHeaders(input: unknown, cb: (name: string, value: string) => void) {
+  if (input instanceof Headers) {
+    input.forEach((value, name) => cb(name, value))
+  } else if (input && typeof input === 'object') {
+    for (const [name, value] of Object.entries(input as Record<string, unknown>)) {
+      if (typeof value === 'string') cb(name, value)
+      else if (Array.isArray(value)) cb(name, value.join(', '))
+    }
+  }
+}
+
+export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig(event)
 
   if (!config.proxySecret || !config.apiBase) {
     throw createError({ statusCode: 500, statusMessage: 'API proxy is not configured' })
   }
 
-  // The visitor's address as THIS server sees it.
-  // Cloudflare writes cf-connecting-ip itself (Render sits behind Cloudflare).
-  // During local development there is no such header, so the socket address is used.
   const cloudflareIp = getRequestHeader(event, 'cf-connecting-ip')?.trim()
   const visitorIp =
     cloudflareIp && isIP(cloudflareIp) ? cloudflareIp : (getRequestIP(event) ?? '')
 
-//  return proxyRequest(event, `${config.apiBase}${event.path}`, {
-    // These OVERRIDE any header of the same name sent by the browser,
-    // so a visitor can never supply their own secret or address.
-//    headers: {
-//      'x-proxy-secret': config.proxySecret,
-//      'x-real-ip': visitorIp,
-//    },
-//  })
+  const targetUrl = `${config.apiBase}${event.path}`
+  const targetHost = new URL(targetUrl).host
 
-
-  return proxyRequest(event, `${config.apiBase}${event.path}`, {
-    // These OVERRIDE any header of the same name sent by the browser,
-    // so a visitor can never supply their own secret or address.
-    headers: {
-      'x-proxy-secret': config.proxySecret,
-      'x-real-ip': visitorIp,
-    },
-    // The Worker's fetch() to a Cloudflare-proxied origin (Render's onrender.com
-    // is fronted by Cloudflare) fails with 403 / error code 1003 if the outbound
-    // request carries a CF-Connecting-IP header. That header was added by
-    // Cloudflare on the incoming request to this Worker; forwarding it to
-    // another Cloudflare zone makes Cloudflare refuse the request.
-    // Strip all cf-* headers from the outbound request.
-    fetch: (input, init) => {
-      const headers = new Headers(init?.headers)
-      for (const key of [...headers.keys()]) {
-        if (key.toLowerCase().startsWith('cf-')) headers.delete(key)
-      }
-      return fetch(input, { ...init, headers })
-    },
+  // Build outbound headers ourselves.
+  const outgoing = new Headers()
+  copyHeaders(getProxyRequestHeaders(event), (name, value) => {
+    const lower = name.toLowerCase()
+    if (HOP_BY_HOP.has(lower)) return
+    if (lower.startsWith('cf-')) return        // Render's Cloudflare refuses CF-* (403)
+    if (lower === 'host') return               // wrong Host -> Cloudflare 1003
+    if (lower === 'content-length') return     // body is re-read below
+    outgoing.set(name, value)
   })
 
+  // Cloudflare's edge (incl. Render's) routes by Host — must be the upstream's host.
+  outgoing.set('host', targetHost)
+
+  // Our own headers override anything the client sent.
+  outgoing.set('x-proxy-secret', String(config.proxySecret))
+  outgoing.set('x-real-ip', visitorIp)
+
+  const method = event.method
+  const hasBody = method !== 'GET' && method !== 'HEAD'
+  const rawBody = hasBody ? await readRawBody(event, false) : undefined
+
+  const res = await fetch(targetUrl, {
+    method,
+    headers: outgoing,
+    body: rawBody ? (rawBody as BodyInit) : undefined,
+    redirect: 'manual',
+  })
+
+  setResponseStatus(event, res.status, res.statusText || undefined)
+
+  // Forward response headers except framing/encoding ones.
+  res.headers.forEach((value, key) => {
+    const lower = key.toLowerCase()
+    if (HOP_BY_HOP.has(lower)) return
+    if (lower === 'content-encoding' || lower === 'content-length') return
+    if (lower === 'set-cookie') return // handled individually below
+    setResponseHeader(event, key, value)
+  })
+
+  // Multiple Set-Cookie headers must be preserved individually (the refresh
+  // cookie from /api/auth/login depends on this).
+  const getSetCookie = (res.headers as any).getSetCookie
+  const cookies: string[] =
+    typeof getSetCookie === 'function' ? (getSetCookie.call(res.headers) as string[]) : []
+  for (const cookie of cookies) {
+    appendResponseHeader(event, 'set-cookie', cookie)
+  }
+
+  return send(event, new Uint8Array(await res.arrayBuffer()))
 })
