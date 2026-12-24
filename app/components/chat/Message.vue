@@ -50,7 +50,7 @@ const statusLabel = computed(() => {
         :mine="mine"
         class="min-w-[200px] lg:min-w-[260px]"
       />
-      <p v-else-if="message.body" class="whitespace-pre-wrap break-words">{{ message.body }}</p>
+      <ChatLinkifiedText v-if="message.body" :text="message.body" />
 
       <div
         class="mt-1 flex items-center justify-end gap-2 text-[11px]"
