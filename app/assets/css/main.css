@@ -1,17 +1,15 @@
 @import "tailwindcss";
 
 @theme {
-  --color-brand-900: #4A2200;   /* deep burnt orange — main background */
-  --color-brand-700: #7A3A00;   /* darker orange — buttons, cards */
-  --color-brand-500: #B55A00;   /* mid orange — hovers */
-  --color-brand-400: #FFB347;   /* bright orange accent — was the cyan highlight */
-  --color-brand-200: #FFD895;   /* light */
-  --color-brand-50:  #FFF9ED;   /* near-white — text on dark */
+  --color-brand-900: #062C30;
+  --color-brand-700: #0B6B6E;
+  --color-brand-500: #0FA3A8;
+  --color-brand-400: #2ED4C7;
+  --color-brand-200: #82ECE4;
+  --color-brand-50:  #D9FAF6;
 
-  /*--shadow-card: 0 1px 2px rgb(6 44 48 / 0.08), 0 8px 24px rgb(6 44 48 / 0.12);
-  --shadow-raised: 0 2px 4px rgb(6 44 48 / 0.12), 0 12px 32px rgb(6 44 48 / 0.18);*/
-  --shadow-card: 0 1px 2px rgb(255 179 71 / 0.15), 0 8px 24px rgb(255 179 71 / 0.20);
-  --shadow-raised: 0 2px 4px rgb(255 179 71 / 0.18), 0 12px 32px rgb(255 179 71 / 0.28);
+  --shadow-card: 0 1px 2px rgb(6 44 48 / 0.08), 0 8px 24px rgb(6 44 48 / 0.12);
+  --shadow-raised: 0 2px 4px rgb(6 44 48 / 0.12), 0 12px 32px rgb(6 44 48 / 0.18);
 }
 
 @layer base {
