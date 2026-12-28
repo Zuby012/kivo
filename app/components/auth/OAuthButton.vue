@@ -2,8 +2,8 @@
 const props = defineProps<{ provider: 'apple' | 'google'; lastUsed?: boolean }>()
 
 const config = {
-  apple: { label: 'Continue with Apple', href: '/api/auth/apple' },
-  google: { label: 'Continue with Google', href: '/api/auth/google' },
+  apple: { label: 'Continue with Apple', href: '/api/auth/oauth/apple' },
+  google: { label: 'Continue with Google', href: '/api/auth/oauth/google' },
 }
 const cfg = computed(() => config[props.provider])
 </script>
