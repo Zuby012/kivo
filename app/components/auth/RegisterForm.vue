@@ -4,6 +4,8 @@ import type { RegisterPayload } from '~/composables/useAuth'
 defineProps<{ loading?: boolean; error?: string }>()
 const emit = defineEmits<{ submit: [payload: RegisterPayload] }>()
 
+const api = useApi()
+
 const form = reactive({
   username: '',
   nickname: '',
@@ -43,7 +45,84 @@ const shown = (key: string) => (touched[key] ? errors.value[key] ?? '' : '')
 // Empty optional fields become undefined, so they're left out of the JSON
 const opt = (v: string) => v.trim() || undefined
 
-function onSubmit() {
+// ---------- Username availability check ----------
+
+type UsernameStatus = 'idle' | 'checking' | 'valid' | 'taken'
+const usernameStatus = ref<UsernameStatus>('idle')
+
+const USERNAME_DEBOUNCE_MS = 2000
+let usernameDebounceTimer: ReturnType<typeof setTimeout> | undefined
+let usernameCheckSeq = 0 // cancels stale responses when the user keeps typing
+
+async function runUsernameCheck() {
+  const seq = ++usernameCheckSeq
+  const name = form.username.trim()
+
+  // Empty or client-invalid: no API call. The specific client-side error
+  // (from `errors.username`) handles the feedback in that case.
+  if (!name || validateUsername(name)) {
+    usernameStatus.value = 'idle'
+    return
+  }
+
+  usernameStatus.value = 'checking'
+  try {
+    const res = await $fetch<{ available: boolean }>('/api/auth/check-username', {
+      query: { username: name },
+    })
+    if (seq !== usernameCheckSeq) return // stale
+    usernameStatus.value = res.available ? 'valid' : 'taken'
+  } catch {
+    if (seq !== usernameCheckSeq) return
+    // Network error or backend rejection — treat as not verified.
+    usernameStatus.value = 'taken'
+  }
+}
+
+watch(
+  () => form.username,
+  (name) => {
+    clearTimeout(usernameDebounceTimer)
+    usernameCheckSeq++ // cancels any in-flight request
+
+    const trimmed = name.trim()
+    if (!trimmed || validateUsername(trimmed)) {
+      // Empty or client-invalid — the specific field error handles feedback.
+      usernameStatus.value = 'idle'
+      return
+    }
+
+    // Client-valid input: show "checking" immediately, debounce the request.
+    usernameStatus.value = 'checking'
+    usernameDebounceTimer = setTimeout(() => { void runUsernameCheck() }, USERNAME_DEBOUNCE_MS)
+  },
+)
+
+onBeforeUnmount(() => {
+  clearTimeout(usernameDebounceTimer)
+})
+
+const usernameHintText = computed(() => {
+  switch (usernameStatus.value) {
+    case 'checking': return 'Checking for username validity...'
+    case 'valid': return 'Username is valid'
+    case 'taken': return 'username is taken or invalid'
+    default: return ''
+  }
+})
+
+const usernameHintClass = computed(() => {
+  switch (usernameStatus.value) {
+    case 'checking': return 'text-brand-200/70 lg:text-brand-700/70'
+    case 'valid': return 'text-green-400 lg:text-green-700'
+    case 'taken': return 'text-red-300 lg:text-red-600'
+    default: return ''
+  }
+})
+
+// ---------- Submit ----------
+
+async function onSubmit() {
   localError.value = ''
   Object.keys(errors.value).forEach((k) => { touched[k] = true })
 
@@ -54,6 +133,19 @@ function onSubmit() {
   if (hasFieldErrors || noContact) {
     nextTick(() => formEl.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
     return
+  }
+
+  // If the username hasn't been verified yet (user hit submit before the
+  // debounce finished, or the last check said "taken"), run the check now
+  // before allowing the submit to proceed.
+  if (usernameStatus.value !== 'valid') {
+    clearTimeout(usernameDebounceTimer)
+    await runUsernameCheck()
+    if (usernameStatus.value !== 'valid') {
+      await nextTick()
+      formEl.value?.querySelector<HTMLInputElement>('input[autocomplete="username"]')?.focus()
+      return
+    }
   }
 
   emit('submit', {
@@ -71,13 +163,25 @@ function onSubmit() {
 
 <template>
   <form ref="formEl" class="space-y-4" novalidate @submit.prevent="onSubmit">
-    <AuthField
-      v-model="form.username"
-      label="Username"
-      autocomplete="username"
-      required
-      :error="shown('username')"
-    />
+    <div>
+      <AuthField
+        v-model="form.username"
+        label="Username"
+        autocomplete="username"
+        required
+        :error="shown('username')"
+      />
+      <p
+        v-if="usernameHintText"
+        role="status"
+        aria-live="polite"
+        class="mt-1.5 px-2 text-xs"
+        :class="usernameHintClass"
+      >
+        {{ usernameHintText }}
+      </p>
+    </div>
+
     <AuthField v-model="form.nickname" label="Nickname" autocomplete="nickname" optional />
 
     <div class="grid gap-4 sm:grid-cols-2">
