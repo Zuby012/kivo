@@ -71,7 +71,7 @@ async function runUsernameCheck() {
       query: { username: name },
     })
     if (seq !== usernameCheckSeq) return // stale
-    usernameStatus.value = !res.available ? 'valid' : 'taken'
+    usernameStatus.value = res.!available ? 'valid' : 'taken'
   } catch {
     if (seq !== usernameCheckSeq) return
     // Network error or backend rejection — treat as not verified.
