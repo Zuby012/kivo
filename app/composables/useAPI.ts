@@ -11,14 +11,33 @@ export const useApi = () => {
       throw new Error('Not signed in')
     }
 
+    // Ensure this device has an identity.
+    //
+    // Two situations can leave `myDeviceId` unset when an API call fires:
+    //  1. Legacy device — the user logged in before the `X-Device-Id` header
+    //     existed, so `ensureKeys()` never ran and there's no keypair or
+    //     device_id anywhere.
+    //  2. Page-load race — a component's onMounted fires an API call while
+    //     the plugin's `ensureKeys()` is still in flight, so `myDeviceId`
+    //     hasn't been set yet even though the plugin did start it.
+    //
+    // In both cases: generate the keypair (if missing), register the device
+    // with the server, then continue the original request with the header.
+    if (!keys.myDeviceId.value) {
+      try {
+        await keys.ensureKeys()
+      } catch (e) {
+        console.error('[api] could not ensure device identity:', e)
+        // Continue without the header — if the backend accepts the request
+        // anyway, great; if it returns 401, the handling below kicks in.
+      }
+    }
+
     const headers: Record<string, string> = {
       ...opts.headers,
       Authorization: `Bearer ${access_token.value}`,
     }
 
-    // Device identity header. Present on every call once `ensureKeys()` has
-    // run. The backend rejects authenticated calls without it (except the
-    // bootstrapping auth endpoints).
     if (keys.myDeviceId.value) {
       headers['X-Device-Id'] = keys.myDeviceId.value
     }
@@ -31,14 +50,11 @@ export const useApi = () => {
       const status = e?.response?.status ?? e?.statusCode
       const body = e?.data as { error?: string } | undefined
 
-      // Device revoked — wipe everything and force logout. Do NOT retry;
-      // every subsequent call would also 401.
       if (status === 401 && body?.error === 'device revoked') {
         await wipeRevokedDevice()
         throw new Error('Device revoked')
       }
 
-      // Normal 401 — try to refresh the token and retry once
       if (status === 401 && (await refresh())) {
         return call()
       }

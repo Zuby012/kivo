@@ -13,6 +13,9 @@ export interface DeviceKey {
 // Cache: user_id → { devices, fetchedAt }
 const peerDeviceCache = new Map<string, { devices: DeviceKey[]; fetchedAt: number }>()
 const CACHE_TTL_MS = 5 * 60 * 1000
+// Deduplicates concurrent ensureKeys() calls. Reset on completion so future
+// (sequential) calls still re-run the upload-for-resilience logic.
+let ensureInFlight: Promise<void> | null = null
 
 function detectDeviceName(): string {
   if (!import.meta.client) return 'Device'
@@ -51,60 +54,59 @@ export const useKeys = () => {
    */
   async function ensureKeys(): Promise<void> {
     if (!user.value) return
-    const userId = String(user.value.id)
 
-    let stored = await getStoredKey(userId)
-    if (!stored) {
-        // First time this user logs in on this browser. Adopt the device_id
-        // that was sent to the backend on the login request (or generate one
-        // if this path is entered without a prior login attempt, e.g. session
-        // restored from a refresh cookie).
+    // Deduplicate: if another call is already running, join it instead of
+    // generating a second keypair in parallel.
+    if (ensureInFlight) return ensureInFlight
+
+    ensureInFlight = (async () => {
+        const userId = String(user.value!.id)
+
+        let stored = await getStoredKey(userId)
+        if (!stored) {
         const { publicKey, privateKey } = await generateIdentity()
         stored = {
-        device_id: getOrCreateDeviceId() || crypto.randomUUID(),
-        publicKey,
-        privateKey,
-        name: detectDeviceName(),
+            device_id: getOrCreateDeviceId() || crypto.randomUUID(),
+            publicKey,
+            privateKey,
+            name: detectDeviceName(),
         }
         await setStoredKey(userId, stored)
-        setDeviceId(stored.device_id)   // keep localStorage in sync
+        setDeviceId(stored.device_id)
         console.log('[keys] generated new device:', stored.device_id, stored.name)
-    } else {
-        // Keypair exists. Reconcile against localStorage.
-        // Cases:
-        //   - localStorage has same device_id → normal re-login, nothing to do
-        //   - localStorage is empty or has a different value → localStorage was
-        //     cleared (or generated a new id on a prior page load that was never
-        //     followed by login). The keypair is tied to stored.device_id — the
-        //     authoritative value — so restore localStorage to match.
+        } else {
         const localId = getDeviceId()
         if (localId !== stored.device_id) {
             console.log('[keys] reconciling device_id from keydb:', stored.device_id)
             setDeviceId(stored.device_id)
         }
-    }
+        }
 
-    myDeviceId.value = stored.device_id
+        myDeviceId.value = stored.device_id
 
-    // Register with server (retry once on transient failure)
-    let lastErr: unknown
-    for (let attempt = 1; attempt <= 2; attempt++) {
+        let lastErr: unknown
+        for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-        await api('/api/devices', {
+            await api('/api/devices', {
             method: 'POST',
             body: {
-            device_id: stored.device_id,
-            public_key: stored.publicKey,
-            name: stored.name,
+                device_id: stored.device_id,
+                public_key: stored.publicKey,
+                name: stored.name,
             },
-        })
-        return
+            })
+            return
         } catch (e) {
-        lastErr = e
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 1000))
+            lastErr = e
+            if (attempt < 2) await new Promise((r) => setTimeout(r, 1000))
         }
-    }
-    throw lastErr ?? new Error('Could not register device with server')
+        }
+        throw lastErr ?? new Error('Could not register device with server')
+    })().finally(() => {
+        ensureInFlight = null
+    })
+
+    return ensureInFlight
   }
 
   async function getMyDeviceId(): Promise<string> {
