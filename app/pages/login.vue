@@ -15,12 +15,19 @@ async function submit(userData: { identifier: string; password: string }) {
   error.value = ''
   loading.value = true
   try {
-    const res = await $fetch<AuthResponse>('/api/auth/login', { method: 'POST', credentials: 'include', body: { ...userData, client: 'web' }, })
+    const deviceId = getOrCreateDeviceId()
+    const headers: Record<string, string> = {}
+    if (deviceId) headers['X-Device-Id'] = deviceId
+
+    const res = await $fetch<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      credentials: 'include',
+      body: { ...userData, client: 'web' },
+      headers,
+    })
     setSession(res)
     remember('password')
     await navigateTo('/')
-    //uncomment the below line to enforce verification when smtp and domain issues are sorted
-    //await navigateTo(isVerified.value ? (route.query.redirect as string) || '/' : '/verify')
   } catch (e: any) {
     const status = e?.response?.status ?? e?.statusCode
     error.value = apiErrorMessage(

@@ -4,6 +4,7 @@ defineEmits<{ logout: [] }>()
 
 const items = [
   { label: 'Edit Profile', to: '/profile/edit', icon: 'lucide:pencil' },
+  { label: 'Devices', to: '/settings/devices', icon: 'lucide:monitor-smartphone' },
   { label: 'Account Settings', to: '/settings/account', icon: 'lucide:settings' },
   { label: 'Notifications', to: '/settings/notifications', icon: 'lucide:bell' },
   { label: 'Privacy & Security', to: '/settings/privacy', icon: 'lucide:shield' },

@@ -78,11 +78,13 @@ export const useAuth = () => {
   function setSession(res: AuthResponse) {
     access_token.value = res.access_token
     user.value = res.user
+    try { localStorage.setItem('kivo-user-id', String(res.user.id)) } catch {}
   }
 
   function clear() {
     access_token.value = null
     user.value = null
+    try { localStorage.removeItem('kivo-user-id') } catch {}
   }
 
   // 200 -> session set, true. Any error (401: no cookie, expired, invalid) -> false.

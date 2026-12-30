@@ -1,4 +1,6 @@
+import { useKeys } from '~/composables/useKeys'
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
+import { isEncrypted, encryptMessage, type Recipient } from '~/utils/crypto'
 import {
   getDb, reqToPromise, txPromise,
   STORE_CHATS, STORE_MESSAGES, STORE_META,
@@ -64,6 +66,45 @@ export const useChatStore = () => {
     }
   }
 
+  async function encryptForChat(chat: Chat, plaintext: string): Promise<string> {
+    if (!user.value) throw new Error('Not signed in')
+
+    // Group E2EE isn't implemented yet — send plaintext so groups keep working
+    if (chat.kind === 'group') {
+      console.warn('[e2ee] group chats are not yet E2EE — sending plaintext')
+      return plaintext
+    }
+
+    const keys = useKeys()
+    const myId = String(user.value.id)
+    const [myDevices, peerDevices] = await Promise.all([
+      keys.getPeerDevices(myId),
+      keys.getPeerDevices(String(chat.remote_id)),
+    ])
+
+    if (peerDevices.length === 0) {
+      throw new Error('Recipient has not set up E2EE yet — they need to log in once.')
+    }
+
+    // Encrypt for peer devices + own devices (so the sender can decrypt their
+    // own sent message on all their devices)
+    const recipients: Recipient[] = [
+      ...myDevices.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key })),
+      ...peerDevices.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key })),
+    ]
+
+    // Dedupe by device_id
+    const seen = new Set<string>()
+    const unique = recipients.filter((r) => {
+      if (seen.has(r.deviceId)) return false
+      seen.add(r.deviceId)
+      return true
+    })
+
+    const payload = await encryptMessage(plaintext, unique)
+    return JSON.stringify(payload)
+  }
+
   // ---------- reading ----------
 
   async function refreshChats() {
@@ -76,6 +117,20 @@ export const useChatStore = () => {
       const bt = b.last_message_at ?? b.created_at
       return bt.localeCompare(at)
     })
+
+    // Decrypt last_message previews. Ciphertext → plaintext; plaintext passes
+    // through unchanged; corrupt ciphertext → "[Encrypted]" placeholder.
+    const keys = useKeys()
+    for (const r of rows) {
+      if (r.last_message && isEncrypted(r.last_message)) {
+        try {
+          r.last_message = await keys.decryptBody(r.last_message)
+        } catch {
+          r.last_message = '[Encrypted]'
+        }
+      }
+    }
+
     chats.value = rows.map(toChat)
   }
 
@@ -99,7 +154,23 @@ export const useChatStore = () => {
     const idx = store.index('chat_id')
     const rows = (await reqToPromise(idx.getAll(id))) as MessageRow[]
     rows.sort((a, b) => a.created_at.localeCompare(b.created_at))
-    if (openChatId.value === id) messages.value = rows.map(toMessage)
+
+    // Decrypt each body for display.
+    const keys = useKeys()
+    const decrypted: MessageRow[] = await Promise.all(
+      rows.map(async (r) => {
+        let body = r.body
+        try {
+          body = await keys.decryptBody(r.body)
+        } catch (e) {
+          console.warn('[chats] could not decrypt message', r.id, e)
+          body = '[Encrypted — cannot decrypt]'
+        }
+        return { ...r, body }
+      }),
+    )
+
+    if (openChatId.value === id) messages.value = decrypted.map(toMessage)
   }
 
   async function getLastMessageSyncedAt(): Promise<string | null> {
@@ -200,7 +271,7 @@ export const useChatStore = () => {
     chatId: string,
     m: Message,
     unreadIncrement: number,
-    opts: { refresh?: boolean } = {},
+    opts: { refresh?: boolean; preview?: string } = {},
   ): Promise<boolean> {
     const db = await database()
     const tx = db.transaction([STORE_MESSAGES, STORE_CHATS], 'readwrite')
@@ -231,7 +302,10 @@ export const useChatStore = () => {
     if (chat) {
       const isNewer = !chat.last_message_at || chat.last_message_at < m.created_at
       if (isNewer) {
-        chat.last_message = m.body || (m.audio_mime ? '🎤 Voice message' : 'Photo')
+        // Prefer the caller's plaintext preview when given (outgoing messages,
+        // and incoming messages after decrypt). Otherwise fall back to m.body
+        // — but refreshChats will decrypt that if it's ciphertext.
+        chat.last_message = opts.preview ?? (m.body || (m.audio_mime ? '🎤 Voice message' : 'Photo'))
         chat.last_message_at = m.created_at
         chat.last_message_sender_id = m.sender_id
         chat.last_message_status = m.status
@@ -250,23 +324,27 @@ export const useChatStore = () => {
     return true
   }
 
-  async function addOutgoing(chatId: string, body: string): Promise<Message> {
+  async function addOutgoing(chatId: string, plaintext: string): Promise<Message> {
     if (!user.value) throw new Error('Not signed in')
+    const chat = chats.value.find((c) => c.id === chatId)
+    if (!chat) throw new Error('Chat not found')
+
+    const body = await encryptForChat(chat, plaintext)
+
     const message: Message = {
       id: crypto.randomUUID(),
       chat_id: chatId,
       sender_id: user.value.id,
-      body,
+      body,                       // ciphertext
       image_url: null,
       audio_mime: null,
       audio_duration_ms: null,
       status: 'sending',
       created_at: new Date().toISOString(),
     }
-    await saveMessage(chatId, message, 0)
+    await saveMessage(chatId, message, 0, { preview: plaintext })
     return message
   }
-
   async function addOutgoingVoice(
     chatId: string,
     blob: Blob,
@@ -287,7 +365,9 @@ export const useChatStore = () => {
     }
     const { putVoiceBlob } = await import('~/utils/voiceNoteDb')
     await putVoiceBlob(message.id, blob)
-    await saveMessage(chatId, message, 0)
+    // Voice note blobs are NOT encrypted yet — see §8 of the design doc.
+    // The preview is a plaintext placeholder string, not ciphertext.
+    await saveMessage(chatId, message, 0, { preview: '🎤 Voice message' })
     return message
   }
 
@@ -300,17 +380,26 @@ export const useChatStore = () => {
     const wasOpen = openChatId.value === chatId
     const unreadDelta = isMine || wasOpen ? 0 : 1
 
+    // Decrypt for the chat list preview. If this device has no envelope
+    // (message sent before this device existed), leave the preview empty.
+    let preview = ''
+    try {
+      preview = await useKeys().decryptBody(m.body)
+    } catch {
+      preview = ''
+    }
+
     await saveMessage(chatId, {
       id: m.id,
       chat_id: chatId,
       sender_id: m.sender_id,
-      body: m.body,
+      body: m.body,               // store ciphertext
       image_url: m.image_url ?? null,
       audio_mime: null,
       audio_duration_ms: null,
       status: isMine ? 'sent' : 'received',
       created_at: m.created_at,
-    }, unreadDelta, opts)
+    }, unreadDelta, { ...opts, preview })
 
     return { chatId, wasOpen }
   }
@@ -338,7 +427,7 @@ export const useChatStore = () => {
       audio_duration_ms: m.duration_ms,
       status: isMine ? 'sent' : 'received',
       created_at: m.created_at,
-    }, unreadDelta, opts)
+    }, unreadDelta, { ...opts, preview: '🎤 Voice message' })
 
     return { chatId, wasOpen }
   }

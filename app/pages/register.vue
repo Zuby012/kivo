@@ -13,22 +13,26 @@ async function submit(payload: RegisterPayload) {
   error.value = ''
   loading.value = true
   try {
+    const deviceId = getOrCreateDeviceId()
+    const headers: Record<string, string> = {}
+    if (deviceId) headers['X-Device-Id'] = deviceId
+
     const registered = await $fetch<AuthResponse | undefined>('/api/auth/register', {
       method: 'POST',
       body: payload,
+      headers,
     })
 
-    const session = registered?.accessToken
+    const session = registered?.access_token
       ? registered
       : await $fetch<AuthResponse>('/api/auth/login', {
           method: 'POST',
           body: { identifier: payload.username, password: payload.password },
+          headers,
         })
 
     setSession(session)
     await navigateTo('/')
-    //uncomment the below line to enforce verification when smtp and domain issues are sorted
-    //await navigateTo(isVerified.value ? '/' : '/verify')
   } catch (e) {
     error.value = apiErrorMessage(e)
   } finally {

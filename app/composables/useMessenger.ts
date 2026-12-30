@@ -1,10 +1,12 @@
 import { io, type Socket } from 'socket.io-client'
 import type { Chat, IncomingMessage, Message } from '~/types/chat'
+import { useKeys } from '~/composables/useKeys'
 import { useChatStore } from './useChatStore';
 import { useTyping } from './useTyping';
 import { usePresence } from './usePresence';
 import { emitCallSignal } from '~/utils/callSignals'
 import { getVoiceBlob } from '~/utils/voiceNoteDb'
+import { wipeRevokedDevice } from '~/utils/revocation'
 
 type SendAck = { ok: true; created_at: string } | { ok: false; error: string }
 type Target = { kind: 'direct' | 'group'; remote_id: string }
@@ -30,10 +32,13 @@ export const useMessenger = () => {
       return
     }
 
+    const keys = useKeys()
     socket = io(url, {
       transports: ['websocket'],
-      // Runs on every connection attempt, so a refreshed token is always used
-      auth: (cb) => cb({ token: access_token.value }),
+      auth: (cb) => cb({
+        token: access_token.value,
+        device_id: keys.myDeviceId.value,
+      }),
     })
 
     unwatchPresence = watch(
@@ -111,6 +116,15 @@ export const useMessenger = () => {
 
     socket.on('call:signal', (p: { from: string; type: 'cancel' | 'reject' | 'end' }) => {
       if (p?.type) emitCallSignal(p.type, p.from)
+    })
+
+    socket.on('device:revoked', (payload: { device_id: string }) => {
+      const mine = useKeys().myDeviceId.value
+      if (mine && payload?.device_id === mine) {
+        void wipeRevokedDevice()
+      }
+      // Else: another device of mine was revoked — ignore (device list page will
+      // refresh if open)
     })
 
     // Guard against storms: several connect_error events can fire while we're
