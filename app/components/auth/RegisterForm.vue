@@ -50,7 +50,7 @@ const opt = (v: string) => v.trim() || undefined
 type UsernameStatus = 'idle' | 'checking' | 'valid' | 'taken'
 const usernameStatus = ref<UsernameStatus>('idle')
 
-const USERNAME_DEBOUNCE_MS = 2000
+const USERNAME_DEBOUNCE_MS = 1500
 let usernameDebounceTimer: ReturnType<typeof setTimeout> | undefined
 let usernameCheckSeq = 0 // cancels stale responses when the user keeps typing
 
@@ -71,7 +71,7 @@ async function runUsernameCheck() {
       query: { username: name },
     })
     if (seq !== usernameCheckSeq) return // stale
-    usernameStatus.value = !res.available ? 'valid' : 'taken'
+    usernameStatus.value = !res.available ? 'taken' : 'valid'
   } catch {
     if (seq !== usernameCheckSeq) return
     // Network error or backend rejection — treat as not verified.
