@@ -3,7 +3,6 @@ import {
   type MessagePayload,
 } from '~/utils/crypto'
 import { getStoredKey, setStoredKey, deleteStoredKey } from '~/utils/keydb'
-import { getOrCreateDeviceId, getDeviceId, setDeviceId } from '~/utils/deviceId'
 
 export interface DeviceKey {
   device_id: string
@@ -13,8 +12,8 @@ export interface DeviceKey {
 // Cache: user_id → { devices, fetchedAt }
 const peerDeviceCache = new Map<string, { devices: DeviceKey[]; fetchedAt: number }>()
 const CACHE_TTL_MS = 5 * 60 * 1000
-// Deduplicates concurrent ensureKeys() calls. Reset on completion so future
-// (sequential) calls still re-run the upload-for-resilience logic.
+
+// Deduplicates concurrent ensureKeys() calls.
 let ensureInFlight: Promise<void> | null = null
 
 function detectDeviceName(): string {
@@ -37,21 +36,41 @@ function detectDeviceName(): string {
 }
 
 export const useKeys = () => {
-  const { user } = useAuth()
-  const api = useApi()
+  const { user, access_token, ensureSession, refresh } = useAuth()
+
+  // Deliberately NOT useApi(): useApi() calls useKeys() to read myDeviceId and
+  // run ensureKeys(), so calling useApi() here would recurse infinitely:
+  // useApi → useKeys → useApi → … → "Maximum call stack size exceeded".
+  async function authedFetch<T>(url: string, opts: Record<string, any> = {}): Promise<T> {
+    if (!(await ensureSession())) {
+        await navigateTo('/login')
+        throw new Error('Not signed in')
+    }
+    const call = () => {
+        const headers: Record<string, string> = {
+        ...opts.headers,
+        Authorization: `Bearer ${access_token.value}`,
+        }
+        // GET /api/devices/:id/keys and POST /api/devices/keys require the
+        // device header. POST /api/devices (register) is a bootstrapping
+        // endpoint and ignores it — including it there is harmless.
+        if (myDeviceId.value) headers['X-Device-Id'] = myDeviceId.value
+        return $fetch<T>(url, { ...opts, headers })
+    }
+    try {
+        return await call()
+    } catch (e: any) {
+        const status = e?.response?.status ?? e?.statusCode
+        if (status === 401 && (await refresh())) return call()
+        throw e
+    }
+  }
 
   // Reactive so `useMessenger`'s auth callback can read it synchronously
   const myDeviceId = useState<string | null>('my-device-id', () => null)
 
   // ---------- My keys ----------
 
-  /**
-   * Ensure this device has a keypair and is registered with the server.
-   * Called on every login. Generates keys if missing; uploads public key
-   * on every run (idempotent upsert on the server).
-   * Throws if the server POST fails after retry — caller should not start
-   * the socket in that case (the socket handshake validates device_id).
-   */
   async function ensureKeys(): Promise<void> {
     if (!user.value) return
 
@@ -60,50 +79,50 @@ export const useKeys = () => {
     if (ensureInFlight) return ensureInFlight
 
     ensureInFlight = (async () => {
-        const userId = String(user.value!.id)
+      const userId = String(user.value!.id)
 
-        let stored = await getStoredKey(userId)
-        if (!stored) {
+      let stored = await getStoredKey(userId)
+      if (!stored) {
         const { publicKey, privateKey } = await generateIdentity()
         stored = {
-            device_id: getOrCreateDeviceId() || crypto.randomUUID(),
-            publicKey,
-            privateKey,
-            name: detectDeviceName(),
+          device_id: getOrCreateDeviceId() || crypto.randomUUID(),
+          publicKey,
+          privateKey,
+          name: detectDeviceName(),
         }
         await setStoredKey(userId, stored)
         setDeviceId(stored.device_id)
         console.log('[keys] generated new device:', stored.device_id, stored.name)
-        } else {
+      } else {
         const localId = getDeviceId()
         if (localId !== stored.device_id) {
-            console.log('[keys] reconciling device_id from keydb:', stored.device_id)
-            setDeviceId(stored.device_id)
+          console.log('[keys] reconciling device_id from keydb:', stored.device_id)
+          setDeviceId(stored.device_id)
         }
-        }
+      }
 
-        myDeviceId.value = stored.device_id
+      myDeviceId.value = stored.device_id
 
-        let lastErr: unknown
-        for (let attempt = 1; attempt <= 2; attempt++) {
+      let lastErr: unknown
+      for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-            await api('/api/devices', {
+          await authedFetch('/api/devices', {
             method: 'POST',
             body: {
-                device_id: stored.device_id,
-                public_key: stored.publicKey,
-                name: stored.name,
+              device_id: stored.device_id,
+              public_key: stored.publicKey,
+              name: stored.name,
             },
-            })
-            return
+          })
+          return
         } catch (e) {
-            lastErr = e
-            if (attempt < 2) await new Promise((r) => setTimeout(r, 1000))
+          lastErr = e
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 1000))
         }
-        }
-        throw lastErr ?? new Error('Could not register device with server')
+      }
+      throw lastErr ?? new Error('Could not register device with server')
     })().finally(() => {
-        ensureInFlight = null
+      ensureInFlight = null
     })
 
     return ensureInFlight
@@ -134,10 +153,6 @@ export const useKeys = () => {
 
   // ---------- Peer keys ----------
 
-  /**
-   * Fetch a user's active device public keys. Cached for 5 min.
-   * Returns [] if the user has no active devices registered.
-   */
   async function getPeerDevices(userId: string, forceRefresh = false): Promise<DeviceKey[]> {
     const key = String(userId)
     if (!forceRefresh) {
@@ -146,24 +161,19 @@ export const useKeys = () => {
         return cached.devices
       }
     }
-    const res = await api<{ devices: DeviceKey[] }>(`/api/devices/${key}/keys`)
+    const res = await authedFetch<{ devices: DeviceKey[] }>(`/api/devices/${key}/keys`)
     const devices = res.devices ?? []
     peerDeviceCache.set(key, { devices, fetchedAt: Date.now() })
     return devices
   }
 
-  /**
-   * Batch fetch for groups. Bypasses the cache — group sends are infrequent
-   * and fetching fresh avoids stale-key surprises when members change devices.
-   */
   async function getManyPeerDevices(userIds: string[]): Promise<Record<string, DeviceKey[]>> {
     if (!userIds.length) return {}
-    const res = await api<{ keys: Record<string, DeviceKey[]> }>('/api/devices/keys', {
+    const res = await authedFetch<{ keys: Record<string, DeviceKey[]> }>('/api/devices/keys', {
       method: 'POST',
       body: { user_ids: userIds },
     })
     const map = res.keys ?? {}
-    // Ensure every requested id appears (empty array if missing)
     const out: Record<string, DeviceKey[]> = {}
     for (const id of userIds) out[String(id)] = map[String(id)] ?? []
     return out
@@ -171,11 +181,6 @@ export const useKeys = () => {
 
   // ---------- Decrypt ----------
 
-  /**
-   * Decrypt a stored body. Plaintext passes through unchanged (backwards
-   * compat with pre-E2EE messages). Throws if ciphertext has no envelope
-   * for this device (message sent before this device existed).
-   */
   async function decryptBody(body: string): Promise<string> {
     if (!body) return ''
     if (!isEncrypted(body)) return body
@@ -193,7 +198,6 @@ export const useKeys = () => {
     myDeviceId.value = null
   }
 
-  /** Remove this device's stored keys. Used when revoking the current device. */
   async function forgetThisDevice(): Promise<void> {
     if (!user.value) return
     await deleteStoredKey(String(user.value.id))
@@ -201,7 +205,7 @@ export const useKeys = () => {
   }
 
   return {
-    myDeviceId,           // reactive ref (read by useMessenger for handshake)
+    myDeviceId,
     ensureKeys,
     getMyDeviceId, getMyPublicKey, getMyPrivateKey,
     getPeerDevices, getManyPeerDevices,
