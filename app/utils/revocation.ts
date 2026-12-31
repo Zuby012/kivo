@@ -1,38 +1,38 @@
-/**
- * Wipe this device's local state and force logout.
- * Called from: useApi 401 handler, socket `device:revoked` listener,
- * device management page when revoking the current device.
- *
- * Module-level (not a composable) because it's called outside Vue setup
- * context (inside async catch blocks / socket listeners).
- */
 export async function wipeRevokedDevice(): Promise<void> {
-  // 1. Disconnect socket — import lazily to avoid circular dep
+  // 1. Disconnect socket
   try {
     const mod = await import('~/composables/useMessenger')
     mod.getSocket?.()?.disconnect()
   } catch {}
 
-  // 2. Invalidate the refresh cookie on the backend (bootstrapping endpoint —
-  //    no X-Device-Id required, so this succeeds even though the device is
-  //    revoked)
+  // 2. Invalidate refresh cookie on the backend (bootstrapping endpoint — no
+  //    X-Device-Id required, so this succeeds even though the device is revoked)
   try {
     await $fetch('/api/auth/logout', { method: 'POST' })
   } catch {}
 
-  // 3. Delete IndexedDB databases (fire-and-forget — the page unload below
-  //    closes all connections, which completes the deletion)
+  // 3. Delete ONLY the current user's data:
+  //    - their keypair from kivo-keys-v1 (the DB is keyed by user_id, so other
+  //      users who logged in on this browser keep their keypairs intact)
+  //    - their chat DB (ciphertexts are undecryptable with the new keypair)
+  //    Do NOT delete kivo-keys-v1 wholesale — that would wipe every user's keys.
+  //    Do NOT delete kivo-voice-notes — it's shared across users (blobs keyed by
+  //    message id); orphaned blobs are harmless.
   try {
     const userId = localStorage.getItem('kivo-user-id')
-    const dbNames = ['kivo-keys-v1', 'kivo-voice-notes']
-    if (userId) dbNames.push(`kivo-${userId}`)
-    for (const name of dbNames) indexedDB.deleteDatabase(name)
+    if (userId) {
+      const { deleteStoredKey } = await import('~/utils/keydb')
+      await deleteStoredKey(userId)
+      indexedDB.deleteDatabase(`kivo-${userId}`)
+    }
   } catch {}
 
-  // 4. Clear localStorage — removes kivo-user-id, last_login_method, etc.
-  try { localStorage.clear() } catch {}
+  // 4. Clear this user's session markers from localStorage.
+  try {
+    localStorage.removeItem('kivo-user-id')
+    localStorage.removeItem('kivo-device-id')
+  } catch {}
 
-  // 5. Full page reload to /login — clears in-memory session state
-  //    (useState) and forces re-auth on the login page
+  // 5. Full page reload to /login to clear in-memory state
   window.location.href = '/login?reason=device-revoked'
 }

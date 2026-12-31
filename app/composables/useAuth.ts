@@ -84,7 +84,14 @@ export const useAuth = () => {
   function clear() {
     access_token.value = null
     user.value = null
-    try { localStorage.removeItem('kivo-user-id') } catch {}
+    try {
+      localStorage.removeItem('kivo-user-id')
+      // Also drop the cached device_id so the next login POST doesn't carry the
+      // previous user's device_id (informational only, but confusing in logs).
+      // The source of truth is keydb per-user — ensureKeys will reconcile from
+      // there on the next login.
+      localStorage.removeItem('kivo-device-id')
+    } catch {}
   }
 
   // 200 -> session set, true. Any error (401: no cookie, expired, invalid) -> false.

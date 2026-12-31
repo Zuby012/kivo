@@ -85,19 +85,23 @@ export const useKeys = () => {
       if (!stored) {
         const { publicKey, privateKey } = await generateIdentity()
         stored = {
-          device_id: getOrCreateDeviceId() || crypto.randomUUID(),
-          publicKey,
-          privateKey,
-          name: detectDeviceName(),
+            // Always a fresh UUID. Do NOT reuse localStorage's kivo-device-id here —
+            // that value belongs to whoever logged in last on this browser (possibly
+            // a different user), and reusing it causes a device_id conflict on the
+            // server (POST /api/devices 403 → 401 device_revoked → forced logout).
+            device_id: crypto.randomUUID(),
+            publicKey,
+            privateKey,
+            name: detectDeviceName(),
         }
         await setStoredKey(userId, stored)
-        setDeviceId(stored.device_id)
+        setDeviceId(stored.device_id)   // keep localStorage synced to this user's device
         console.log('[keys] generated new device:', stored.device_id, stored.name)
       } else {
         const localId = getDeviceId()
         if (localId !== stored.device_id) {
-          console.log('[keys] reconciling device_id from keydb:', stored.device_id)
-          setDeviceId(stored.device_id)
+            console.log('[keys] reconciling device_id from keydb:', stored.device_id)
+            setDeviceId(stored.device_id)
         }
       }
 
