@@ -29,6 +29,7 @@ export interface User {
   banned_at: string | null
   banned_until: string | null
   ban_reason: string | null
+  last_profile_update?: string | null
 }
 
 export interface AuthResponse {
