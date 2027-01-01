@@ -73,11 +73,12 @@ async function onLogout() {
             :user="user"
             :verified="isVerified"
             :online="true"
+            :editable="true"
             :posts="postsCount"
             :followers="followersCount"
             :following="followingCount"
           />
-          <ProfileAbout :about="user.about" :joined="joined" class="hidden lg:block" />
+          <ProfileAbout :about="user.about" :joined="joined" :editable="true" class="hidden lg:block" />
         </div>
 
         <ProfileOptions title="Account Options" @logout="onLogout" />

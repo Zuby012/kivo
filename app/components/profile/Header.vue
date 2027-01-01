@@ -12,6 +12,7 @@ const props = defineProps<{
   user: HeaderUser
   verified?: boolean
   online?: boolean
+  editable?: boolean
   posts?: number
   followers?: number
   following?: number
@@ -47,10 +48,11 @@ const stats = computed<Stat[]>(() => [
           class="absolute bottom-2 right-2 h-5 w-5 rounded-full bg-green-500 ring-4 ring-brand-900 lg:hidden"
         />
         <NuxtLink
+          v-if="editable"
           to="/profile/edit"
           aria-label="Change photo"
           class="absolute bottom-1 right-1 hidden h-10 w-10 place-items-center rounded-full
-                 bg-brand-700 ring-2 ring-brand-900 transition hover:bg-brand-500 lg:grid"
+                bg-brand-700 ring-2 ring-brand-900 transition hover:bg-brand-500 lg:grid"
         >
           <Icon name="lucide:camera" class="h-5 w-5" />
         </NuxtLink>

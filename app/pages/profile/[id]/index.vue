@@ -206,9 +206,11 @@ async function onUnfollow() {
           <ProfileHeader
             :user="profile"
             :online="online"
+            :editable="isSelf"
             :followers="followersCount"
             :following="followingCount"
           />
+          <ProfileAbout :about="profile.about" :joined="joined" :editable="isSelf" class="hidden lg:block" />
 
           <template v-if="!isSelf">
             <ProfileFollowButton

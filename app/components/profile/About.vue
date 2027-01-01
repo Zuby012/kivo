@@ -1,12 +1,24 @@
 <script setup lang="ts">
-defineProps<{ about?: string | null; joined: string }>()
+const props = defineProps<{
+  about?: string | null
+  joined: string
+  editable?: boolean
+}>()
+
+// On your own profile the section always renders (with an empty-state prompt
+// and the edit pencil) so you can add an about. On a public profile the
+// section hides entirely when there is no about text — no empty "About Me"
+// block cluttering the page.
+const hasAbout = computed(() => !!props.about && props.about.trim().length > 0)
+const visible = computed(() => !!props.editable || hasAbout.value)
 </script>
 
 <template>
-  <section class="panel p-5">
+  <section v-if="visible" class="panel p-5">
     <div class="flex items-center justify-between">
       <h3 class="text-lg font-bold">About Me</h3>
       <NuxtLink
+        v-if="editable"
         to="/profile/edit"
         aria-label="Edit about"
         class="text-brand-200/80 transition hover:text-brand-50"
