@@ -47,7 +47,6 @@ async function submit(userData: { identifier: string; password: string }) {
 
     <AuthPanel title="Log in">
       <div :class="showEmail ? 'hidden lg:block' : 'block'" class="space-y-3">
-        <AuthOAuthButton provider="apple" :last-used="last === 'apple'" @click="remember('apple')" />
         <AuthOAuthButton provider="google" :last-used="last === 'google'" @click="remember('google')" />
         <button type="button" class="pill-glass lg:hidden" @click="showEmail = true">
           Continue with email

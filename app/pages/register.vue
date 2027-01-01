@@ -51,7 +51,6 @@ async function submit(payload: RegisterPayload) {
 
     <AuthPanel title="Create your account" compact>
       <div class="space-y-3">
-        <AuthOAuthButton provider="apple" @click="remember('apple')" />
         <AuthOAuthButton provider="google" @click="remember('google')" />
       </div>
 
